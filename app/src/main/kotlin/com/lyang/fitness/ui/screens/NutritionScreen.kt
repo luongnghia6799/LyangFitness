@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,9 +46,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -60,6 +64,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -67,11 +72,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -101,12 +109,15 @@ import com.lyang.fitness.data.model.DetectedFoodItem
 import com.lyang.fitness.data.model.MealEntry
 import com.lyang.fitness.data.model.MealType
 import com.lyang.fitness.data.model.NutritionGoals
+import com.lyang.fitness.data.nutrition.GeminiModelInfo
+import com.lyang.fitness.data.nutrition.NutritionPreferences
 import com.lyang.fitness.ui.theme.AmberWarn
 import com.lyang.fitness.ui.theme.CoralDark
 import com.lyang.fitness.ui.theme.CoralPrimary
 import com.lyang.fitness.ui.theme.EmeraldGood
 import com.lyang.fitness.ui.theme.SolarOrangeSoft
 import com.lyang.fitness.ui.viewmodel.FoodAnalysisUiState
+import com.lyang.fitness.ui.viewmodel.GeminiModelsUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -124,12 +135,15 @@ private val ProteinColor = Color(0xFF2563EB)
 private val CarbColor = AmberWarn
 private val FatColor = EmeraldGood
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NutritionScreen(
     meals: List<MealEntry>,
     goals: NutritionGoals,
     selectedDate: LocalDate,
     apiKey: String,
+    modelName: String,
+    modelsState: GeminiModelsUiState,
     analysisState: FoodAnalysisUiState,
     onBack: () -> Unit,
     onShiftDate: (Long) -> Unit,
@@ -155,6 +169,8 @@ fun NutritionScreen(
     onDeleteMeal: (Long) -> Unit,
     onSaveGoals: (NutritionGoals) -> Unit,
     onSaveApiKey: (String) -> Unit,
+    onSaveModel: (String) -> Unit,
+    onFetchModels: (String?) -> Unit,
 ) {
     val context = LocalContext.current
     val dateKeyFormatter = remember { DateTimeFormatter.ISO_LOCAL_DATE }
@@ -259,9 +275,15 @@ fun NutritionScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (hasAnyApiKey) "AI Gemini sẵn sàng" else "Chưa cài Gemini API Key",
+                    text = if (hasAnyApiKey) {
+                        "Gemini • ${NutritionPreferences.normalizeModelId(modelName)}"
+                    } else {
+                        "Chưa cài Gemini API Key"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (hasAnyApiKey) EmeraldGood else AmberWarn,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             IconButton(onClick = { showSettingsDialog = true }) {
@@ -430,11 +452,15 @@ fun NutritionScreen(
         NutritionSettingsDialog(
             currentGoals = goals,
             currentApiKey = apiKey,
+            currentModel = modelName,
+            modelsState = modelsState,
             hasBundledDefaultKey = BuildConfig.DEFAULT_GEMINI_API_KEY.isNotBlank(),
+            onFetchModels = onFetchModels,
             onDismiss = { showSettingsDialog = false },
-            onSave = { newGoals, newKey ->
+            onSave = { newGoals, newKey, newModel ->
                 onSaveGoals(newGoals)
                 onSaveApiKey(newKey)
+                onSaveModel(newModel)
                 showSettingsDialog = false
                 Toast.makeText(context, "Đã lưu cài đặt dinh dưỡng.", Toast.LENGTH_SHORT).show()
             },
@@ -924,11 +950,22 @@ private fun AnalysisErrorCard(
                         Text("Thử lại")
                     }
                 }
-                if (state.isApiKeyIssue) {
-                    OutlinedButton(onClick = onOpenSettings) {
-                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                if (state.isApiKeyIssue || state.isModelIssue) {
+                    OutlinedButton(
+                        onClick = onOpenSettings,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.5f)),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                        )
                         Spacer(Modifier.width(6.dp))
-                        Text("Cài API Key")
+                        Text(
+                            text = if (state.isModelIssue) "Đổi model AI" else "Cài API Key",
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
                     }
                 }
             }
@@ -1357,133 +1394,417 @@ private fun EmptyMealsCard(onCaptureClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NutritionSettingsDialog(
     currentGoals: NutritionGoals,
     currentApiKey: String,
+    currentModel: String,
+    modelsState: GeminiModelsUiState,
     hasBundledDefaultKey: Boolean,
+    onFetchModels: (String?) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (NutritionGoals, String) -> Unit,
+    onSave: (NutritionGoals, String, String) -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var calText by remember { mutableStateOf(currentGoals.calories.toString()) }
     var proteinText by remember { mutableStateOf(currentGoals.proteinG.toString()) }
     var carbText by remember { mutableStateOf(currentGoals.carbG.toString()) }
     var fatText by remember { mutableStateOf(currentGoals.fatG.toString()) }
     var apiKeyText by remember { mutableStateOf(currentApiKey) }
+    var modelText by remember { mutableStateOf(currentModel) }
     var showKey by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = CoralPrimary,
+        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+        focusedLabelColor = CoralPrimary,
+        cursorColor = CoralPrimary,
+        focusedContainerColor = MaterialTheme.colorScheme.surface,
+        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+    )
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Mục tiêu & Gemini API", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Sheet Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = "Mục tiêu hằng ngày",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = CoralPrimary,
-                )
-                OutlinedTextField(
-                    value = calText,
-                    onValueChange = { calText = it.filter(Char::isDigit) },
-                    label = { Text("Calories (kcal)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = proteinText,
-                        onValueChange = { proteinText = it.filter(Char::isDigit) },
-                        label = { Text("Protein (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = carbText,
-                        onValueChange = { carbText = it.filter(Char::isDigit) },
-                        label = { Text("Carb (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = fatText,
-                        onValueChange = { fatText = it.filter(Char::isDigit) },
-                        label = { Text("Fat (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                Brush.linearGradient(listOf(Color(0xFFFF9338), CoralPrimary, CoralDark))
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Cài đặt dinh dưỡng & AI",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            text = "Mục tiêu, Gemini API Key & Model",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Đóng")
+                }
+            }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                Text(
-                    text = "Gemini API Key",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = CoralPrimary,
-                )
-                if (hasBundledDefaultKey && apiKeyText.isBlank()) {
+            // Section 1: Daily Goals Card
+            Surface(
+                shape = NutritionSubCardShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Text(
-                        text = "Đang dùng API Key mặc định đã cấu hình sẵn khi build. Nhập key khác bên dưới nếu muốn ghi đè.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = EmeraldGood,
+                        text = "MỤC TIÊU HẰNG NGÀY",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = CoralPrimary,
+                        letterSpacing = 0.6.sp,
                     )
-                } else {
+                    OutlinedTextField(
+                        value = calText,
+                        onValueChange = { calText = it.filter(Char::isDigit) },
+                        label = { Text("Calories (kcal)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = proteinText,
+                            onValueChange = { proteinText = it.filter(Char::isDigit) },
+                            label = { Text("Protein") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = carbText,
+                            onValueChange = { carbText = it.filter(Char::isDigit) },
+                            label = { Text("Carb") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = fatText,
+                            onValueChange = { fatText = it.filter(Char::isDigit) },
+                            label = { Text("Fat") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            // Section 2: Gemini API Key Card
+            Surface(
+                shape = NutritionSubCardShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "GEMINI API KEY",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = CoralPrimary,
+                            letterSpacing = 0.6.sp,
+                        )
+                        val keyReady = apiKeyText.isNotBlank() || hasBundledDefaultKey
+                        Surface(
+                            shape = CircleShape,
+                            color = if (keyReady) EmeraldGood.copy(alpha = 0.16f) else AmberWarn.copy(alpha = 0.18f),
+                        ) {
+                            Text(
+                                text = if (keyReady) "Đã có key" else "Chưa nhập",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (keyReady) EmeraldGood else AmberWarn,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+
                     Text(
-                        text = "Lấy key miễn phí tại Google AI Studio (aistudio.google.com). Key chỉ lưu cục bộ trên máy.",
+                        text = if (hasBundledDefaultKey && apiKeyText.isBlank()) {
+                            "Đang dùng key mặc định khi build. Dán key mới bên dưới nếu muốn ghi đè."
+                        } else {
+                            "Lấy key miễn phí tại aistudio.google.com. Key chỉ lưu cục bộ trên máy bạn."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+
+                    OutlinedTextField(
+                        value = apiKeyText,
+                        onValueChange = { apiKeyText = it },
+                        label = { Text("API Key") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors,
+                        visualTransformation = if (showKey) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { showKey = !showKey }) {
+                                Icon(
+                                    if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showKey) "Ẩn key" else "Hiện key",
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-                OutlinedTextField(
-                    value = apiKeyText,
-                    onValueChange = { apiKeyText = it },
-                    label = { Text("API Key (tuỳ chọn ghi đè)") },
-                    singleLine = true,
-                    visualTransformation = if (showKey) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    trailingIcon = {
-                        IconButton(onClick = { showKey = !showKey }) {
+            }
+
+            // Section 3: Gemini Model Picker & Live Fetch Card
+            Surface(
+                shape = NutritionSubCardShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "MODEL AI (GOOGLE GEMINI)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = CoralPrimary,
+                        letterSpacing = 0.6.sp,
+                    )
+
+                    OutlinedTextField(
+                        value = modelText,
+                        onValueChange = { modelText = it },
+                        label = { Text("Model đang dùng") },
+                        placeholder = { Text(NutritionPreferences.DEFAULT_MODEL) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    OutlinedButton(
+                        onClick = { onFetchModels(apiKeyText) },
+                        enabled = modelsState !is GeminiModelsUiState.Loading,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (modelsState is GeminiModelsUiState.Loading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = CoralPrimary,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Đang tải từ Google...", color = CoralPrimary, fontWeight = FontWeight.Bold)
+                        } else {
                             Icon(
-                                if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                imageVector = Icons.Rounded.CloudDownload,
                                 contentDescription = null,
+                                tint = CoralPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Tải danh sách model từ Google",
+                                color = CoralPrimary,
+                                fontWeight = FontWeight.Bold,
                             )
                         }
+                    }
+
+                    when (modelsState) {
+                        is GeminiModelsUiState.Error -> {
+                            Text(
+                                text = modelsState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+
+                        is GeminiModelsUiState.Loaded -> {
+                            Text(
+                                text = "Tìm thấy ${modelsState.models.size} model hỗ trợ generateContent — chạm để chọn:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                modelsState.models.forEach { info ->
+                                    val selected = NutritionPreferences.normalizeModelId(modelText) == info.id
+                                    GeminiModelOptionRow(
+                                        info = info,
+                                        selected = selected,
+                                        onClick = { modelText = info.id },
+                                    )
+                                }
+                            }
+                        }
+
+                        else -> Unit
+                    }
+                }
+            }
+
+            // Primary Save Button (Gradient Coral)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.linearGradient(listOf(Color(0xFFFF8A2B), CoralPrimary, CoralDark))
+                    )
+                    .clickable {
+                        val newGoals = NutritionGoals(
+                            calories = (calText.toIntOrNull() ?: currentGoals.calories).coerceIn(800, 10000),
+                            proteinG = (proteinText.toIntOrNull() ?: currentGoals.proteinG).coerceIn(20, 500),
+                            carbG = (carbText.toIntOrNull() ?: currentGoals.carbG).coerceIn(20, 1000),
+                            fatG = (fatText.toIntOrNull() ?: currentGoals.fatG).coerceIn(10, 300),
+                        )
+                        val cleanModel = NutritionPreferences.normalizeModelId(modelText)
+                            .ifEmpty { NutritionPreferences.DEFAULT_MODEL }
+                        onSave(newGoals, apiKeyText, cleanModel)
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Lưu cài đặt",
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
                 )
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val newGoals = NutritionGoals(
-                        calories = (calText.toIntOrNull() ?: currentGoals.calories).coerceIn(800, 10000),
-                        proteinG = (proteinText.toIntOrNull() ?: currentGoals.proteinG).coerceIn(20, 500),
-                        carbG = (carbText.toIntOrNull() ?: currentGoals.carbG).coerceIn(20, 1000),
-                        fatG = (fatText.toIntOrNull() ?: currentGoals.fatG).coerceIn(10, 300),
+        }
+    }
+}
+
+@Composable
+private fun GeminiModelOptionRow(
+    info: GeminiModelInfo,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) CoralPrimary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) CoralPrimary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = info.id,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) CoralPrimary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (info.displayName.isNotBlank() && info.displayName != info.id) {
+                    Text(
+                        text = info.displayName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    onSave(newGoals, apiKeyText)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = CoralPrimary),
-            ) {
-                Text("Lưu", color = Color.White)
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Huỷ") }
-        },
-    )
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "Đã chọn",
+                    tint = CoralPrimary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
 }
 
 @Composable

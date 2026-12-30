@@ -34,6 +34,8 @@ import com.lyang.fitness.data.model.WorkoutSession
 import com.lyang.fitness.data.model.WorkoutSet
 import com.lyang.fitness.data.nutrition.FoodAnalysisOutcome
 import com.lyang.fitness.data.nutrition.GeminiFoodAnalyzer
+import com.lyang.fitness.data.nutrition.GeminiModelInfo
+import com.lyang.fitness.data.nutrition.ModelListOutcome
 import com.lyang.fitness.data.nutrition.NutritionPreferences
 import com.lyang.fitness.data.repository.CatalogState
 import kotlinx.coroutines.Job
@@ -47,6 +49,13 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+
+sealed interface GeminiModelsUiState {
+    data object Idle : GeminiModelsUiState
+    data object Loading : GeminiModelsUiState
+    data class Loaded(val models: List<GeminiModelInfo>) : GeminiModelsUiState
+    data class Error(val message: String) : GeminiModelsUiState
+}
 
 sealed interface FoodAnalysisUiState {
     data object Idle : FoodAnalysisUiState
@@ -62,6 +71,7 @@ sealed interface FoodAnalysisUiState {
     data class Error(
         val message: String,
         val isApiKeyIssue: Boolean,
+        val isModelIssue: Boolean = false,
         val previewBitmap: Bitmap?,
     ) : FoodAnalysisUiState
 }
@@ -84,6 +94,12 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
 
     private val _geminiApiKey = MutableStateFlow(nutritionPrefs.loadApiKey())
     val geminiApiKey: StateFlow<String> = _geminiApiKey.asStateFlow()
+
+    private val _geminiModel = MutableStateFlow(nutritionPrefs.loadModelName())
+    val geminiModel: StateFlow<String> = _geminiModel.asStateFlow()
+
+    private val _availableGeminiModels = MutableStateFlow<GeminiModelsUiState>(GeminiModelsUiState.Idle)
+    val availableGeminiModels: StateFlow<GeminiModelsUiState> = _availableGeminiModels.asStateFlow()
 
     private val _selectedNutritionDate = MutableStateFlow(LocalDate.now())
     val selectedNutritionDate: StateFlow<LocalDate> = _selectedNutritionDate.asStateFlow()
@@ -511,6 +527,30 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
         _geminiApiKey.value = trimmed
     }
 
+    fun saveGeminiModel(modelName: String) {
+        val clean = NutritionPreferences.normalizeModelId(modelName)
+            .ifEmpty { NutritionPreferences.DEFAULT_MODEL }
+        nutritionPrefs.saveModelName(clean)
+        _geminiModel.value = clean
+    }
+
+    fun fetchGeminiModels(apiKeyInput: String? = null) {
+        val effectiveKey = apiKeyInput?.trim()?.ifBlank { null }
+            ?: _geminiApiKey.value.ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY }
+        viewModelScope.launch {
+            _availableGeminiModels.value = GeminiModelsUiState.Loading
+            when (val outcome = GeminiFoodAnalyzer.fetchAvailableModels(effectiveKey)) {
+                is ModelListOutcome.Success -> {
+                    _availableGeminiModels.value = GeminiModelsUiState.Loaded(outcome.models)
+                }
+
+                is ModelListOutcome.Error -> {
+                    _availableGeminiModels.value = GeminiModelsUiState.Error(outcome.message)
+                }
+            }
+        }
+    }
+
     fun updateNutritionGoals(goals: NutritionGoals) {
         nutritionPrefs.saveGoals(goals)
         _nutritionGoals.value = goals
@@ -553,7 +593,8 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun runGeminiAnalysis(bitmap: Bitmap, photoPath: String?) {
         _foodAnalysisState.value = FoodAnalysisUiState.Analyzing(bitmap)
         val effectiveKey = _geminiApiKey.value.ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY }
-        when (val outcome = GeminiFoodAnalyzer.analyzeFoodImage(bitmap, effectiveKey)) {
+        val effectiveModel = _geminiModel.value.ifBlank { NutritionPreferences.DEFAULT_MODEL }
+        when (val outcome = GeminiFoodAnalyzer.analyzeFoodImage(bitmap, effectiveKey, effectiveModel)) {
             is FoodAnalysisOutcome.Success -> {
                 _foodAnalysisState.value = FoodAnalysisUiState.Ready(
                     previewBitmap = bitmap,
@@ -569,6 +610,7 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
                 _foodAnalysisState.value = FoodAnalysisUiState.Error(
                     message = outcome.message,
                     isApiKeyIssue = outcome.isApiKeyIssue,
+                    isModelIssue = outcome.isModelIssue,
                     previewBitmap = bitmap,
                 )
             }

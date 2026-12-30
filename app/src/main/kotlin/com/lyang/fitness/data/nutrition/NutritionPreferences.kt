@@ -4,7 +4,7 @@ import android.content.Context
 import com.lyang.fitness.data.model.NutritionGoals
 
 /**
- * Persists daily nutrition goals and the user's Google Gemini API key locally.
+ * Persists daily nutrition goals, selected Gemini model, and API key locally.
  */
 class NutritionPreferences(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -13,6 +13,16 @@ class NutritionPreferences(context: Context) {
 
     fun saveApiKey(apiKey: String) {
         prefs.edit().putString(KEY_GEMINI_API_KEY, apiKey.trim()).apply()
+    }
+
+    fun loadModelName(): String {
+        val raw = prefs.getString(KEY_GEMINI_MODEL, DEFAULT_MODEL).orEmpty().trim()
+        return normalizeModelId(raw).ifEmpty { DEFAULT_MODEL }
+    }
+
+    fun saveModelName(modelName: String) {
+        val clean = normalizeModelId(modelName).ifEmpty { DEFAULT_MODEL }
+        prefs.edit().putString(KEY_GEMINI_MODEL, clean).apply()
     }
 
     fun loadGoals(): NutritionGoals = NutritionGoals(
@@ -32,11 +42,17 @@ class NutritionPreferences(context: Context) {
     }
 
     companion object {
+        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
         private const val PREFS_NAME = "lyang_nutrition_prefs"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"
+        private const val KEY_GEMINI_MODEL = "gemini_model_name"
         private const val KEY_GOAL_CALORIES = "goal_calories"
         private const val KEY_GOAL_PROTEIN = "goal_protein_g"
         private const val KEY_GOAL_CARB = "goal_carb_g"
         private const val KEY_GOAL_FAT = "goal_fat_g"
+
+        fun normalizeModelId(raw: String): String =
+            raw.trim().removePrefix("models/").trim()
     }
 }

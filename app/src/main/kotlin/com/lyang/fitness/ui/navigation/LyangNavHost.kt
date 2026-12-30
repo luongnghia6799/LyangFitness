@@ -158,6 +158,8 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
     val meals by viewModel.meals.collectAsStateWithLifecycle()
     val nutritionGoals by viewModel.nutritionGoals.collectAsStateWithLifecycle()
     val geminiApiKey by viewModel.geminiApiKey.collectAsStateWithLifecycle()
+    val geminiModel by viewModel.geminiModel.collectAsStateWithLifecycle()
+    val availableGeminiModels by viewModel.availableGeminiModels.collectAsStateWithLifecycle()
     val selectedNutritionDate by viewModel.selectedNutritionDate.collectAsStateWithLifecycle()
     val foodAnalysisState by viewModel.foodAnalysisState.collectAsStateWithLifecycle()
 
@@ -462,6 +464,8 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                         goals = nutritionGoals,
                         selectedDate = selectedNutritionDate,
                         apiKey = geminiApiKey,
+                        modelName = geminiModel,
+                        modelsState = availableGeminiModels,
                         analysisState = foodAnalysisState,
                         onBack = { navController.popBackStack() },
                         onShiftDate = viewModel::shiftNutritionDate,
@@ -478,6 +482,8 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                         onDeleteMeal = viewModel::deleteMealEntry,
                         onSaveGoals = viewModel::updateNutritionGoals,
                         onSaveApiKey = viewModel::saveGeminiApiKey,
+                        onSaveModel = viewModel::saveGeminiModel,
+                        onFetchModels = viewModel::fetchGeminiModels,
                     )
                 }
             }

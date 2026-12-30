@@ -13,20 +13,34 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 
+data class GeminiModelInfo(
+    val id: String,
+    val displayName: String,
+    val description: String = "",
+)
+
+sealed interface ModelListOutcome {
+    data class Success(val models: List<GeminiModelInfo>) : ModelListOutcome
+    data class Error(val message: String) : ModelListOutcome
+}
+
 sealed interface FoodAnalysisOutcome {
     data class Success(val result: FoodAnalysisResult) : FoodAnalysisOutcome
-    data class Error(val message: String, val isApiKeyIssue: Boolean = false) : FoodAnalysisOutcome
+    data class Error(
+        val message: String,
+        val isApiKeyIssue: Boolean = false,
+        val isModelIssue: Boolean = false,
+    ) : FoodAnalysisOutcome
 }
 
 /**
  * Calls Google Gemini multimodal REST API (using plain HttpURLConnection + org.json,
- * matching AppUpdateChecker) to recognize food items in a photo and estimate calories & macros.
+ * matching AppUpdateChecker) to list available models and analyze food photos.
  */
 object GeminiFoodAnalyzer {
-    private const val MODEL_NAME = "gemini-2.5-flash"
-    private const val ENDPOINT_BASE =
-        "https://generativelanguage.googleapis.com/v1beta/models/$MODEL_NAME:generateContent"
+    private const val API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
     private const val TIMEOUT_MS = 35_000
+    private const val LIST_TIMEOUT_MS = 15_000
     private const val MAX_IMAGE_DIM = 1024
     private const val JPEG_QUALITY = 82
 
@@ -65,9 +79,98 @@ Cấu trúc JSON:
 }
 """
 
+    suspend fun fetchAvailableModels(apiKey: String): ModelListOutcome = withContext(Dispatchers.IO) {
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isEmpty()) {
+            return@withContext ModelListOutcome.Error(
+                "Hãy nhập Gemini API Key trước khi tải danh sách model.",
+            )
+        }
+
+        var conn: HttpURLConnection? = null
+        try {
+            val url = URL("$API_BASE?pageSize=100&key=$trimmedKey")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = LIST_TIMEOUT_MS
+                readTimeout = LIST_TIMEOUT_MS
+                setRequestProperty("Accept", "application/json")
+            }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+
+            if (code !in 200..299) {
+                val apiMessage = runCatching {
+                    JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
+                }.getOrDefault("")
+                return@withContext ModelListOutcome.Error(
+                    when (code) {
+                        400, 401, 403 -> "API Key không hợp lệ hoặc không có quyền (HTTP $code)."
+                        429 -> "Đã vượt giới hạn lượt gọi. Hãy đợi ít phút rồi thử lại."
+                        else -> "Không tải được model (HTTP $code)${if (apiMessage.isNotEmpty()) ": $apiMessage" else ""}"
+                    }
+                )
+            }
+
+            val modelsJson = JSONObject(body).optJSONArray("models") ?: JSONArray()
+            val list = mutableListOf<GeminiModelInfo>()
+            for (i in 0 until modelsJson.length()) {
+                val obj = modelsJson.optJSONObject(i) ?: continue
+                val rawName = obj.optString("name").trim()
+                val id = NutritionPreferences.normalizeModelId(rawName)
+                if (id.isEmpty() || !id.startsWith("gemini", ignoreCase = true)) continue
+
+                // Skip non-text/non-vision utility models
+                val lower = id.lowercase()
+                if (lower.contains("embedding") || lower.contains("tts") || lower.contains("imagen") || lower.contains("veo") || lower.contains("aqa")) {
+                    continue
+                }
+
+                val methods = obj.optJSONArray("supportedGenerationMethods")
+                var supportsGenerate = false
+                if (methods != null) {
+                    for (m in 0 until methods.length()) {
+                        if (methods.optString(m) == "generateContent") {
+                            supportsGenerate = true
+                            break
+                        }
+                    }
+                }
+                if (!supportsGenerate) continue
+
+                val displayName = obj.optString("displayName").trim().ifEmpty { id }
+                val description = obj.optString("description").trim()
+                list.add(GeminiModelInfo(id = id, displayName = displayName, description = description))
+            }
+
+            if (list.isEmpty()) {
+                return@withContext ModelListOutcome.Error(
+                    "Không tìm thấy model Gemini hỗ trợ generateContent cho key này.",
+                )
+            }
+
+            val sorted = list.sortedWith(
+                compareByDescending<GeminiModelInfo> { it.id == NutritionPreferences.DEFAULT_MODEL }
+                    .thenByDescending { it.id.contains("flash-lite", ignoreCase = true) }
+                    .thenByDescending { it.id.contains("flash", ignoreCase = true) }
+                    .thenByDescending { it.id }
+            )
+            ModelListOutcome.Success(sorted)
+        } catch (e: Exception) {
+            ModelListOutcome.Error(
+                "Lỗi mạng khi tải danh sách model: ${e.localizedMessage ?: "không rõ"}",
+            )
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     suspend fun analyzeFoodImage(
         bitmap: Bitmap,
         apiKey: String,
+        modelName: String = NutritionPreferences.DEFAULT_MODEL,
     ): FoodAnalysisOutcome = withContext(Dispatchers.IO) {
         val trimmedKey = apiKey.trim()
         if (trimmedKey.isEmpty()) {
@@ -77,12 +180,14 @@ Cấu trúc JSON:
             )
         }
 
+        val cleanModel = NutritionPreferences.normalizeModelId(modelName)
+            .ifEmpty { NutritionPreferences.DEFAULT_MODEL }
         val jpegBase64 = encodeBitmapToBase64(bitmap)
         val requestBody = buildRequestJson(jpegBase64)
 
         var conn: HttpURLConnection? = null
         try {
-            val url = URL("$ENDPOINT_BASE?key=$trimmedKey")
+            val url = URL("$API_BASE/$cleanModel:generateContent?key=$trimmedKey")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = TIMEOUT_MS
@@ -181,7 +286,6 @@ Cấu trúc JSON:
                 return FoodAnalysisOutcome.Error("Phản hồi từ AI rỗng. Vui lòng thử lại.")
             }
 
-            // Strip accidental markdown fences if a model ignores responseMimeType
             val cleaned = text
                 .removePrefix("```json")
                 .removePrefix("```JSON")
@@ -246,6 +350,11 @@ Cấu trúc JSON:
         }.getOrDefault("")
 
         return when (code) {
+            404 -> FoodAnalysisOutcome.Error(
+                message = "Model hiện tại không còn khả dụng hoặc không tồn tại (HTTP 404). Hãy mở Cài đặt → bấm \"Tải danh sách model\" để chọn model mới nhé.\n\nChi tiết: $apiMessage",
+                isModelIssue = true,
+            )
+
             400, 401, 403 -> FoodAnalysisOutcome.Error(
                 message = if (apiMessage.contains("API key", ignoreCase = true) || code == 401 || code == 403) {
                     "API Key không hợp lệ hoặc không có quyền truy cập. Vui lòng kiểm tra lại key trong Cài đặt."
@@ -256,7 +365,8 @@ Cấu trúc JSON:
             )
 
             429 -> FoodAnalysisOutcome.Error(
-                message = "Bạn đã vượt quá giới hạn lượt gọi miễn phí của Gemini. Hãy đợi ít phút rồi thử lại.",
+                message = "Bạn đã vượt quá giới hạn lượt gọi miễn phí của Gemini. Hãy đợi ít phút hoặc chọn model khác trong Cài đặt.",
+                isModelIssue = true,
             )
 
             else -> FoodAnalysisOutcome.Error(
