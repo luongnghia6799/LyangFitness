@@ -397,7 +397,7 @@ fun NutritionScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 4.dp, horizontal = 4.dp),
+                                    .padding(start = 4.dp, end = 4.dp, top = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {

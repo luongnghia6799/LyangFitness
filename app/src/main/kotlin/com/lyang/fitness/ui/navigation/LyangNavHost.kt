@@ -155,6 +155,16 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
     val userAvatar by viewModel.userAvatar.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
+    val meals by viewModel.meals.collectAsStateWithLifecycle()
+    val nutritionGoals by viewModel.nutritionGoals.collectAsStateWithLifecycle()
+    val geminiApiKey by viewModel.geminiApiKey.collectAsStateWithLifecycle()
+    val selectedNutritionDate by viewModel.selectedNutritionDate.collectAsStateWithLifecycle()
+    val foodAnalysisState by viewModel.foodAnalysisState.collectAsStateWithLifecycle()
+
+    val todayDateKey = remember { LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE) }
+    val todayCalories = remember(meals, todayDateKey) {
+        meals.filter { it.dateKey == todayDateKey }.sumOf { it.totalCalories }
+    }
 
     // HorizontalPager holds all 5 main tabs for silky 1:1 swipe & zero-recomposition tab slides
     val pagerState = rememberPagerState(
