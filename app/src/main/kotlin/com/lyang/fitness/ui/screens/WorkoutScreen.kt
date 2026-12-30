@@ -188,6 +188,9 @@ fun WorkoutScreen(
     onOpenExerciseDetail: (String) -> Unit,
     onOpenBodyStats: () -> Unit,
     onOpenHistory: () -> Unit,
+    todayCalories: Int = 0,
+    calorieGoal: Int = 2000,
+    onOpenNutrition: () -> Unit = {},
 ) {
     var pendingDelete by remember { mutableStateOf<Routine?>(null) }
     var showWeeklySummary by remember { mutableStateOf(false) }
@@ -275,6 +278,15 @@ fun WorkoutScreen(
                 latestMetric = latestMetric,
                 onHistoryClick = onOpenHistory,
                 onBodyClick = onOpenBodyStats,
+            )
+        }
+
+        // 5b. Nutrition & AI Food Calorie Scanner Entry Card
+        item(key = "nutrition_card", contentType = "nutrition_card") {
+            com.lyang.fitness.ui.components.CalorieScannerEntryCard(
+                todayCalories = todayCalories,
+                calorieGoal = calorieGoal,
+                onClick = onOpenNutrition,
             )
         }
 

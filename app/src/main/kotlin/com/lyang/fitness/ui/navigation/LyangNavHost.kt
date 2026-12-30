@@ -78,6 +78,7 @@ import com.lyang.fitness.ui.screens.BodyStatsScreen
 import com.lyang.fitness.ui.screens.ExerciseDetailScreen
 import com.lyang.fitness.ui.screens.ExerciseLibraryScreen
 import com.lyang.fitness.ui.screens.HistoryScreen
+import com.lyang.fitness.ui.screens.NutritionScreen
 import com.lyang.fitness.ui.screens.RoutineEditorScreen
 import com.lyang.fitness.ui.screens.WorkoutScreen
 import com.lyang.fitness.ui.theme.CoralDark
@@ -85,6 +86,8 @@ import com.lyang.fitness.ui.theme.CoralPrimary
 import com.lyang.fitness.ui.viewmodel.FitnessViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 // Concentric rounded geometry for the shadowless gradient floating dock
 private val SideDockShape = RoundedCornerShape(18.dp)
@@ -239,6 +242,9 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                                     onChangeSex = viewModel::setPreferredSex,
                                     onAddMetric = viewModel::addBodyMetric,
                                     onDeleteMetric = viewModel::deleteBodyMetric,
+                                    todayCalories = todayCalories,
+                                    calorieGoal = nutritionGoals.calories,
+                                    onOpenNutrition = { navController.navigate("nutrition") },
                                 )
                             }
 
@@ -278,6 +284,9 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                                     onOpenExerciseDetail = { id -> navController.navigate("exercise_detail/$id") },
                                     onOpenBodyStats = { animateToTab(BottomTab.BODY) },
                                     onOpenHistory = { animateToTab(BottomTab.HISTORY) },
+                                    todayCalories = todayCalories,
+                                    calorieGoal = nutritionGoals.calories,
+                                    onOpenNutrition = { navController.navigate("nutrition") },
                                 )
                             }
 
@@ -421,6 +430,45 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                             onMinimize = { navController.popBackStack() },
                         )
                     }
+                }
+
+                composable(
+                    route = "nutrition",
+                    enterTransition = {
+                        slideInHorizontally(
+                            animationSpec = tween(260, easing = SmoothEaseOut),
+                            initialOffsetX = { it },
+                        )
+                    },
+                    popExitTransition = {
+                        slideOutHorizontally(
+                            animationSpec = tween(240, easing = SmoothEaseOut),
+                            targetOffsetX = { it },
+                        )
+                    },
+                ) {
+                    NutritionScreen(
+                        meals = meals,
+                        goals = nutritionGoals,
+                        selectedDate = selectedNutritionDate,
+                        apiKey = geminiApiKey,
+                        analysisState = foodAnalysisState,
+                        onBack = { navController.popBackStack() },
+                        onShiftDate = viewModel::shiftNutritionDate,
+                        onAnalyzePhoto = viewModel::analyzeFoodPhoto,
+                        onRetryAnalysis = viewModel::retryLastFoodAnalysis,
+                        onClearAnalysis = viewModel::clearFoodAnalysisState,
+                        onUpdatePendingTitle = viewModel::updatePendingMealTitle,
+                        onUpdatePendingType = viewModel::updatePendingMealType,
+                        onUpdateDetectedItem = viewModel::updateDetectedItem,
+                        onRemoveDetectedItem = viewModel::removeDetectedItem,
+                        onAddDetectedItem = viewModel::addItemToPendingMeal,
+                        onSavePendingMeal = { viewModel.savePendingAnalyzedMeal() },
+                        onSaveManualMeal = viewModel::saveManualMealEntry,
+                        onDeleteMeal = viewModel::deleteMealEntry,
+                        onSaveGoals = viewModel::updateNutritionGoals,
+                        onSaveApiKey = viewModel::saveGeminiApiKey,
+                    )
                 }
             }
 

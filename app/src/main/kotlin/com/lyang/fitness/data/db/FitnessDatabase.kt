@@ -90,11 +90,47 @@ class FitnessDatabase(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX idx_workout_sets_exercise ON workout_sets(exercise_id)")
         db.execSQL("CREATE INDEX idx_body_metrics_date ON body_metrics(recorded_at)")
 
+        createNutritionTables(db)
         seedStarterRoutines(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Reserved for future schema migrations.
+        if (oldVersion < 2) {
+            createNutritionTables(db)
+        }
+    }
+
+    private fun createNutritionTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS meal_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                logged_at INTEGER NOT NULL,
+                date_key TEXT NOT NULL,
+                meal_type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                photo_path TEXT
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS meal_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                meal_id INTEGER NOT NULL REFERENCES meal_entries(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                portion_label TEXT NOT NULL DEFAULT '',
+                portion_grams REAL NOT NULL DEFAULT 100,
+                calories INTEGER NOT NULL DEFAULT 0,
+                protein_g REAL NOT NULL DEFAULT 0,
+                carb_g REAL NOT NULL DEFAULT 0,
+                fat_g REAL NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_meal_entries_date ON meal_entries(date_key)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_meal_items_meal ON meal_items(meal_id)")
     }
 
     private fun seedStarterRoutines(db: SQLiteDatabase) {
@@ -168,6 +204,6 @@ class FitnessDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "lyang_fitness.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }

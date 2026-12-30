@@ -22,11 +22,19 @@ import com.lyang.fitness.data.model.ActiveExerciseBlock
 import com.lyang.fitness.data.model.ActiveSetEntry
 import com.lyang.fitness.data.model.ActiveWorkoutState
 import com.lyang.fitness.data.model.BodyMetric
+import com.lyang.fitness.data.model.DetectedFoodItem
 import com.lyang.fitness.data.model.ExerciseProgressPoint
 import com.lyang.fitness.data.model.ExerciseRecordSummary
+import com.lyang.fitness.data.model.MealEntry
+import com.lyang.fitness.data.model.MealItem
+import com.lyang.fitness.data.model.MealType
+import com.lyang.fitness.data.model.NutritionGoals
 import com.lyang.fitness.data.model.Routine
 import com.lyang.fitness.data.model.WorkoutSession
 import com.lyang.fitness.data.model.WorkoutSet
+import com.lyang.fitness.data.nutrition.FoodAnalysisOutcome
+import com.lyang.fitness.data.nutrition.GeminiFoodAnalyzer
+import com.lyang.fitness.data.nutrition.NutritionPreferences
 import com.lyang.fitness.data.repository.CatalogState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -35,17 +43,55 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+
+sealed interface FoodAnalysisUiState {
+    data object Idle : FoodAnalysisUiState
+    data class Analyzing(val previewBitmap: Bitmap) : FoodAnalysisUiState
+    data class Ready(
+        val previewBitmap: Bitmap?,
+        val photoPath: String?,
+        val mealTitle: String,
+        val mealType: MealType,
+        val summaryNote: String,
+        val items: List<DetectedFoodItem>,
+    ) : FoodAnalysisUiState
+    data class Error(
+        val message: String,
+        val isApiKeyIssue: Boolean,
+        val previewBitmap: Bitmap?,
+    ) : FoodAnalysisUiState
+}
 
 class FitnessViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LyangFitnessApp
     private val catalogRepo = app.catalogRepository
     private val fitnessRepo = app.fitnessRepository
+    private val nutritionPrefs = NutritionPreferences(application)
 
     val exerciseLibrary: ExerciseLibrary get() = catalogRepo.library
     val catalogState: StateFlow<CatalogState> = catalogRepo.state
     val routines: StateFlow<List<Routine>> = fitnessRepo.routines
     val sessions: StateFlow<List<WorkoutSession>> = fitnessRepo.sessions
     val bodyMetrics: StateFlow<List<BodyMetric>> = fitnessRepo.bodyMetrics
+    val meals: StateFlow<List<MealEntry>> = fitnessRepo.meals
+
+    private val _nutritionGoals = MutableStateFlow(nutritionPrefs.loadGoals())
+    val nutritionGoals: StateFlow<NutritionGoals> = _nutritionGoals.asStateFlow()
+
+    private val _geminiApiKey = MutableStateFlow(nutritionPrefs.loadApiKey())
+    val geminiApiKey: StateFlow<String> = _geminiApiKey.asStateFlow()
+
+    private val _selectedNutritionDate = MutableStateFlow(LocalDate.now())
+    val selectedNutritionDate: StateFlow<LocalDate> = _selectedNutritionDate.asStateFlow()
+
+    private val _foodAnalysisState = MutableStateFlow<FoodAnalysisUiState>(FoodAnalysisUiState.Idle)
+    val foodAnalysisState: StateFlow<FoodAnalysisUiState> = _foodAnalysisState.asStateFlow()
+
+    private val dateKeyFormatter: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 
     private val _preferredSex = MutableStateFlow(ExerciseSex.MALE)
     val preferredSex: StateFlow<ExerciseSex> = _preferredSex.asStateFlow()
@@ -446,6 +492,254 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
 
     fun computeProgressPoints(exerciseId: String): List<ExerciseProgressPoint> =
         fitnessRepo.computeProgressPoints(exerciseId)
+
+    // -----------------------------------------------------------------------
+    // Nutrition & AI Food Calorie Detection
+    // -----------------------------------------------------------------------
+
+    fun selectNutritionDate(date: LocalDate) {
+        _selectedNutritionDate.value = date
+    }
+
+    fun shiftNutritionDate(days: Long) {
+        _selectedNutritionDate.update { it.plusDays(days) }
+    }
+
+    fun saveGeminiApiKey(apiKey: String) {
+        val trimmed = apiKey.trim()
+        nutritionPrefs.saveApiKey(trimmed)
+        _geminiApiKey.value = trimmed
+    }
+
+    fun updateNutritionGoals(goals: NutritionGoals) {
+        nutritionPrefs.saveGoals(goals)
+        _nutritionGoals.value = goals
+    }
+
+    fun clearFoodAnalysisState() {
+        _foodAnalysisState.value = FoodAnalysisUiState.Idle
+    }
+
+    fun analyzeFoodPhoto(uri: Uri) {
+        viewModelScope.launch {
+            val bitmap = withContext(Dispatchers.IO) { decodeScaledBitmap(uri, maxSize = 1280) }
+            if (bitmap == null) {
+                _foodAnalysisState.value = FoodAnalysisUiState.Error(
+                    message = "Không thể đọc ảnh đã chọn. Vui lòng thử ảnh khác.",
+                    isApiKeyIssue = false,
+                    previewBitmap = null,
+                )
+                return@launch
+            }
+            val savedPath = withContext(Dispatchers.IO) { persistMealPhoto(bitmap) }
+            runGeminiAnalysis(bitmap, savedPath)
+        }
+    }
+
+    fun retryLastFoodAnalysis() {
+        val current = _foodAnalysisState.value
+        val bitmap = when (current) {
+            is FoodAnalysisUiState.Error -> current.previewBitmap
+            is FoodAnalysisUiState.Ready -> current.previewBitmap
+            else -> null
+        } ?: return
+        val existingPath = (current as? FoodAnalysisUiState.Ready)?.photoPath
+        viewModelScope.launch {
+            val savedPath = existingPath ?: withContext(Dispatchers.IO) { persistMealPhoto(bitmap) }
+            runGeminiAnalysis(bitmap, savedPath)
+        }
+    }
+
+    private suspend fun runGeminiAnalysis(bitmap: Bitmap, photoPath: String?) {
+        _foodAnalysisState.value = FoodAnalysisUiState.Analyzing(bitmap)
+        val effectiveKey = _geminiApiKey.value.ifBlank { BuildConfig.DEFAULT_GEMINI_API_KEY }
+        when (val outcome = GeminiFoodAnalyzer.analyzeFoodImage(bitmap, effectiveKey)) {
+            is FoodAnalysisOutcome.Success -> {
+                _foodAnalysisState.value = FoodAnalysisUiState.Ready(
+                    previewBitmap = bitmap,
+                    photoPath = photoPath,
+                    mealTitle = outcome.result.mealTitle,
+                    mealType = suggestMealTypeByTime(),
+                    summaryNote = outcome.result.summaryNote,
+                    items = outcome.result.items,
+                )
+            }
+
+            is FoodAnalysisOutcome.Error -> {
+                _foodAnalysisState.value = FoodAnalysisUiState.Error(
+                    message = outcome.message,
+                    isApiKeyIssue = outcome.isApiKeyIssue,
+                    previewBitmap = bitmap,
+                )
+            }
+        }
+    }
+
+    fun updatePendingMealTitle(title: String) {
+        _foodAnalysisState.update { state ->
+            if (state is FoodAnalysisUiState.Ready) state.copy(mealTitle = title) else state
+        }
+    }
+
+    fun updatePendingMealType(mealType: MealType) {
+        _foodAnalysisState.update { state ->
+            if (state is FoodAnalysisUiState.Ready) state.copy(mealType = mealType) else state
+        }
+    }
+
+    fun updateDetectedItem(updated: DetectedFoodItem) {
+        _foodAnalysisState.update { state ->
+            if (state is FoodAnalysisUiState.Ready) {
+                state.copy(items = state.items.map { if (it.id == updated.id) updated else it })
+            } else {
+                state
+            }
+        }
+    }
+
+    fun removeDetectedItem(itemId: String) {
+        _foodAnalysisState.update { state ->
+            if (state is FoodAnalysisUiState.Ready) {
+                state.copy(items = state.items.filterNot { it.id == itemId })
+            } else {
+                state
+            }
+        }
+    }
+
+    fun addItemToPendingMeal(item: DetectedFoodItem) {
+        _foodAnalysisState.update { state ->
+            if (state is FoodAnalysisUiState.Ready) {
+                state.copy(items = state.items + item)
+            } else {
+                state
+            }
+        }
+    }
+
+    fun savePendingAnalyzedMeal(onSaved: () -> Unit = {}) {
+        val state = _foodAnalysisState.value as? FoodAnalysisUiState.Ready ?: return
+        if (state.items.isEmpty()) return
+        val dateKey = _selectedNutritionDate.value.format(dateKeyFormatter)
+        val entry = MealEntry(
+            loggedAt = System.currentTimeMillis(),
+            dateKey = dateKey,
+            mealType = state.mealType,
+            title = state.mealTitle.trim().ifEmpty { state.mealType.labelVi },
+            notes = state.summaryNote,
+            photoPath = state.photoPath,
+            items = state.items.map { it.toMealItem() },
+        )
+        viewModelScope.launch {
+            fitnessRepo.saveMealEntry(entry)
+            _foodAnalysisState.value = FoodAnalysisUiState.Idle
+            onSaved()
+        }
+    }
+
+    fun saveManualMealEntry(
+        title: String,
+        mealType: MealType,
+        itemName: String,
+        portionGrams: Double,
+        calories: Int,
+        proteinG: Double,
+        carbG: Double,
+        fatG: Double,
+    ) {
+        val dateKey = _selectedNutritionDate.value.format(dateKeyFormatter)
+        val cleanName = itemName.trim().ifEmpty { title.trim() }.ifEmpty { "Món ăn" }
+        val entry = MealEntry(
+            loggedAt = System.currentTimeMillis(),
+            dateKey = dateKey,
+            mealType = mealType,
+            title = title.trim().ifEmpty { cleanName },
+            items = listOf(
+                MealItem(
+                    name = cleanName,
+                    portionLabel = "${portionGrams.toInt()}g",
+                    portionGrams = portionGrams.coerceAtLeast(1.0),
+                    calories = calories.coerceAtLeast(0),
+                    proteinG = proteinG.coerceAtLeast(0.0),
+                    carbG = carbG.coerceAtLeast(0.0),
+                    fatG = fatG.coerceAtLeast(0.0),
+                )
+            ),
+        )
+        viewModelScope.launch {
+            fitnessRepo.saveMealEntry(entry)
+        }
+    }
+
+    fun deleteMealEntry(mealId: Long) {
+        viewModelScope.launch {
+            fitnessRepo.deleteMealEntry(mealId)
+        }
+    }
+
+    private fun suggestMealTypeByTime(): MealType {
+        val hour = LocalTime.now().hour
+        return when (hour) {
+            in 4..10 -> MealType.BREAKFAST
+            in 11..14 -> MealType.LUNCH
+            in 17..21 -> MealType.DINNER
+            else -> MealType.SNACK
+        }
+    }
+
+    private fun decodeScaledBitmap(uri: Uri, maxSize: Int): Bitmap? {
+        return runCatching {
+            val resolver = app.contentResolver
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            var sampleSize = 1
+            while (boundsOpts.outWidth / sampleSize > maxSize || boundsOpts.outHeight / sampleSize > maxSize) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val raw = resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return@runCatching null
+
+            // Respect EXIF orientation when available
+            val rotation = runCatching {
+                resolver.openInputStream(uri)?.use { stream ->
+                    val exif = android.media.ExifInterface(stream)
+                    when (exif.getAttributeInt(
+                        android.media.ExifInterface.TAG_ORIENTATION,
+                        android.media.ExifInterface.ORIENTATION_NORMAL,
+                    )) {
+                        android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                } ?: 0f
+            }.getOrDefault(0f)
+
+            if (rotation != 0f) {
+                val matrix = Matrix().apply { postRotate(rotation) }
+                val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+                if (rotated !== raw) raw.recycle()
+                rotated
+            } else {
+                raw
+            }
+        }.getOrNull()
+    }
+
+    private fun persistMealPhoto(bitmap: Bitmap): String? {
+        return runCatching {
+            val dir = File(app.filesDir, "meal_photos").apply { mkdirs() }
+            val file = File(dir, "meal_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
+            FileOutputStream(file).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            }
+            file.absolutePath
+        }.getOrNull()
+    }
 
     private fun startStopwatch(startedAt: Long) {
         stopwatchJob?.cancel()

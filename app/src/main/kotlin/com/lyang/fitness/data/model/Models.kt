@@ -115,3 +115,100 @@ data class ActiveSetEntry(
     val weightKg: Double get() = weightInput.replace(',', '.').toDoubleOrNull() ?: 0.0
     val reps: Int get() = repsInput.toIntOrNull() ?: 0
 }
+
+// ---------------------------------------------------------------------------
+// Nutrition & AI Food Calorie Detection models
+// ---------------------------------------------------------------------------
+
+enum class MealType(val dbValue: String, val labelVi: String) {
+    BREAKFAST("breakfast", "Bữa sáng"),
+    LUNCH("lunch", "Bữa trưa"),
+    DINNER("dinner", "Bữa tối"),
+    SNACK("snack", "Bữa phụ");
+
+    companion object {
+        fun fromDb(value: String?): MealType =
+            entries.firstOrNull { it.dbValue.equals(value, ignoreCase = true) } ?: LUNCH
+    }
+}
+
+data class MealItem(
+    val id: Long = 0,
+    val mealId: Long = 0,
+    val name: String,
+    val portionLabel: String = "",
+    val portionGrams: Double = 100.0,
+    val calories: Int = 0,
+    val proteinG: Double = 0.0,
+    val carbG: Double = 0.0,
+    val fatG: Double = 0.0,
+)
+
+data class MealEntry(
+    val id: Long = 0,
+    val loggedAt: Long = System.currentTimeMillis(),
+    val dateKey: String,
+    val mealType: MealType,
+    val title: String,
+    val notes: String = "",
+    val photoPath: String? = null,
+    val items: List<MealItem> = emptyList(),
+) {
+    val totalCalories: Int get() = items.sumOf { it.calories }
+    val totalProteinG: Double get() = items.sumOf { it.proteinG }
+    val totalCarbG: Double get() = items.sumOf { it.carbG }
+    val totalFatG: Double get() = items.sumOf { it.fatG }
+}
+
+data class NutritionGoals(
+    val calories: Int = 2000,
+    val proteinG: Int = 140,
+    val carbG: Int = 220,
+    val fatG: Int = 65,
+)
+
+/** Editable food item returned by Gemini Vision before saving to SQLite. */
+data class DetectedFoodItem(
+    val id: String,
+    val name: String,
+    val portionLabel: String,
+    val portionGrams: Double,
+    val calories: Int,
+    val proteinG: Double,
+    val carbG: Double,
+    val fatG: Double,
+    val baseGrams: Double = portionGrams.coerceAtLeast(1.0),
+    val baseCalories: Int = calories,
+    val baseProteinG: Double = proteinG,
+    val baseCarbG: Double = carbG,
+    val baseFatG: Double = fatG,
+) {
+    fun scaledToGrams(newGrams: Double): DetectedFoodItem {
+        val safeGrams = newGrams.coerceAtLeast(1.0)
+        val factor = safeGrams / baseGrams.coerceAtLeast(1.0)
+        return copy(
+            portionGrams = safeGrams,
+            calories = (baseCalories * factor).toInt().coerceAtLeast(0),
+            proteinG = (baseProteinG * factor).coerceAtLeast(0.0),
+            carbG = (baseCarbG * factor).coerceAtLeast(0.0),
+            fatG = (baseFatG * factor).coerceAtLeast(0.0),
+        )
+    }
+
+    fun toMealItem(): MealItem = MealItem(
+        name = name.trim(),
+        portionLabel = portionLabel.trim(),
+        portionGrams = portionGrams,
+        calories = calories,
+        proteinG = proteinG,
+        carbG = carbG,
+        fatG = fatG,
+    )
+}
+
+data class FoodAnalysisResult(
+    val mealTitle: String,
+    val items: List<DetectedFoodItem>,
+    val summaryNote: String = "",
+)
+

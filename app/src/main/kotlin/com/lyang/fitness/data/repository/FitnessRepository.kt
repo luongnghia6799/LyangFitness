@@ -5,6 +5,9 @@ import com.lyang.fitness.data.db.FitnessDatabase
 import com.lyang.fitness.data.model.BodyMetric
 import com.lyang.fitness.data.model.ExerciseProgressPoint
 import com.lyang.fitness.data.model.ExerciseRecordSummary
+import com.lyang.fitness.data.model.MealEntry
+import com.lyang.fitness.data.model.MealItem
+import com.lyang.fitness.data.model.MealType
 import com.lyang.fitness.data.model.Routine
 import com.lyang.fitness.data.model.RoutineExercise
 import com.lyang.fitness.data.model.WorkoutSession
@@ -26,11 +29,15 @@ class FitnessRepository(private val dbHelper: FitnessDatabase) {
     private val _bodyMetrics = MutableStateFlow<List<BodyMetric>>(emptyList())
     val bodyMetrics: StateFlow<List<BodyMetric>> = _bodyMetrics.asStateFlow()
 
+    private val _meals = MutableStateFlow<List<MealEntry>>(emptyList())
+    val meals: StateFlow<List<MealEntry>> = _meals.asStateFlow()
+
     suspend fun refreshAll() {
         withContext(Dispatchers.IO) {
             _routines.value = queryRoutines()
             _sessions.value = querySessions()
             _bodyMetrics.value = queryBodyMetrics()
+            _meals.value = queryMeals()
         }
     }
 
@@ -344,6 +351,113 @@ class FitnessRepository(private val dbHelper: FitnessDatabase) {
                         waistCm = if (cursor.isNull(6)) null else cursor.getDouble(6),
                         armCm = if (cursor.isNull(7)) null else cursor.getDouble(7),
                         notes = cursor.getString(8),
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    suspend fun saveMealEntry(entry: MealEntry): Long = withContext(Dispatchers.IO) {
+        val db = dbHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply {
+                put("logged_at", entry.loggedAt)
+                put("date_key", entry.dateKey)
+                put("meal_type", entry.mealType.dbValue)
+                put("title", entry.title.trim())
+                put("notes", entry.notes.trim())
+                if (entry.photoPath != null) put("photo_path", entry.photoPath) else putNull("photo_path")
+            }
+            val mealId = if (entry.id == 0L) {
+                db.insert("meal_entries", null, values)
+            } else {
+                db.update("meal_entries", values, "id = ?", arrayOf(entry.id.toString()))
+                db.delete("meal_items", "meal_id = ?", arrayOf(entry.id.toString()))
+                entry.id
+            }
+
+            for (item in entry.items) {
+                val itemValues = ContentValues().apply {
+                    put("meal_id", mealId)
+                    put("name", item.name.trim())
+                    put("portion_label", item.portionLabel.trim())
+                    put("portion_grams", item.portionGrams)
+                    put("calories", item.calories)
+                    put("protein_g", item.proteinG)
+                    put("carb_g", item.carbG)
+                    put("fat_g", item.fatG)
+                }
+                db.insert("meal_items", null, itemValues)
+            }
+            db.setTransactionSuccessful()
+            _meals.value = queryMeals()
+            mealId
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    suspend fun deleteMealEntry(mealId: Long) = withContext(Dispatchers.IO) {
+        dbHelper.writableDatabase.delete("meal_entries", "id = ?", arrayOf(mealId.toString()))
+        _meals.value = queryMeals()
+    }
+
+    private fun queryMeals(): List<MealEntry> {
+        val db = dbHelper.readableDatabase
+        val list = mutableListOf<MealEntry>()
+        db.rawQuery(
+            """
+            SELECT id, logged_at, date_key, meal_type, title, notes, photo_path
+            FROM meal_entries
+            ORDER BY logged_at DESC
+            """.trimIndent(),
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(0)
+                list.add(
+                    MealEntry(
+                        id = id,
+                        loggedAt = cursor.getLong(1),
+                        dateKey = cursor.getString(2),
+                        mealType = MealType.fromDb(cursor.getString(3)),
+                        title = cursor.getString(4),
+                        notes = cursor.getString(5),
+                        photoPath = if (cursor.isNull(6)) null else cursor.getString(6),
+                        items = queryMealItems(id),
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    private fun queryMealItems(mealId: Long): List<MealItem> {
+        val db = dbHelper.readableDatabase
+        val list = mutableListOf<MealItem>()
+        db.rawQuery(
+            """
+            SELECT id, meal_id, name, portion_label, portion_grams, calories, protein_g, carb_g, fat_g
+            FROM meal_items
+            WHERE meal_id = ?
+            ORDER BY id ASC
+            """.trimIndent(),
+            arrayOf(mealId.toString()),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(
+                    MealItem(
+                        id = cursor.getLong(0),
+                        mealId = cursor.getLong(1),
+                        name = cursor.getString(2),
+                        portionLabel = cursor.getString(3),
+                        portionGrams = cursor.getDouble(4),
+                        calories = cursor.getInt(5),
+                        proteinG = cursor.getDouble(6),
+                        carbG = cursor.getDouble(7),
+                        fatG = cursor.getDouble(8),
                     )
                 )
             }
