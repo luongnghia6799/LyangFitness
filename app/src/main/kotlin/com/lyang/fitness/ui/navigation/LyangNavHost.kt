@@ -643,7 +643,7 @@ private fun FloatingPillBottomBar(
 
         Box(contentAlignment = Alignment.Center) {
             // Floating tab label tooltip bubble shown above the dragged pill
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = isDraggingPill && activeHoveredIdx in centerTabs.indices,
                 enter = fadeIn(tween(120)) + scaleIn(tween(160, easing = SmoothEaseOut), initialScale = 0.8f),
                 exit = fadeOut(tween(140)) + scaleOut(tween(120), targetScale = 0.85f),
