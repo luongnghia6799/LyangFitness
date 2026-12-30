@@ -1,0 +1,14 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 3D exercise assets (~300 MB) are synced from cihataykas/talktofit-3d-exercises
+# Run ./scripts/sync-exercise-data.sh (macOS/Linux) or .\scripts\sync-exercise-data.ps1 (Windows)
+app/src/main/assets/data/
