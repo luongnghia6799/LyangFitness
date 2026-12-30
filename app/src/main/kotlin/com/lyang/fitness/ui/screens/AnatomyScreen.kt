@@ -231,8 +231,8 @@ fun AnatomyScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 124.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
         // 1. Ultra-Clean Top Utility Bar (Status pill + Icon-Only Controls — no redundant page title!)
         item(key = "anatomy_header", contentType = "header") {
@@ -245,10 +245,10 @@ fun AnatomyScreen(
             ) {
                 Surface(
                     shape = AnatomyPillShape,
-                    color = if (mode == AnatomyMode.HEATMAP) SolarOrangeSoft else MaterialTheme.colorScheme.surfaceVariant,
+                    color = if (mode == AnatomyMode.HEATMAP) CoralPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(
                         1.dp,
-                        if (mode == AnatomyMode.HEATMAP) CoralPrimary.copy(alpha = 0.35f)
+                        if (mode == AnatomyMode.HEATMAP) CoralPrimary.copy(alpha = 0.4f)
                         else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
                     ),
                 ) {
@@ -554,7 +554,7 @@ fun AnatomyScreen(
                     Surface(
                         onClick = onOpenLibrary,
                         shape = AnatomyPillShape,
-                        color = SolarOrangeSoft,
+                        color = CoralPrimary.copy(alpha = 0.16f),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -701,7 +701,7 @@ private fun MuscleInspectorCard(
                         )
                         Surface(
                             shape = AnatomyPillShape,
-                            color = SolarOrangeSoft,
+                            color = CoralPrimary.copy(alpha = 0.16f),
                         ) {
                             Text(
                                 text = "$exerciseCount bài",
@@ -776,8 +776,8 @@ private fun AnatomyExerciseTile(
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         modifier = Modifier
-            .width(166.dp)
-            .height(98.dp)
+            .width(172.dp)
+            .height(106.dp)
             .pressScale(0.96f),
     ) {
         Box(
@@ -801,7 +801,7 @@ private fun AnatomyExerciseTile(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(13.dp),
+                    .padding(14.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
@@ -811,7 +811,7 @@ private fun AnatomyExerciseTile(
                 ) {
                     Surface(
                         shape = AnatomyPillShape,
-                        color = SolarOrangeSoft,
+                        color = CoralPrimary.copy(alpha = 0.16f),
                     ) {
                         Text(
                             text = "$primaryLabel $sharePct%",
@@ -819,7 +819,7 @@ private fun AnatomyExerciseTile(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = CoralPrimary,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
                     if (exercise.mistakes.isNotEmpty()) {

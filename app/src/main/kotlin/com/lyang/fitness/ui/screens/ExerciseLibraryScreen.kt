@@ -4,6 +4,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -35,21 +37,27 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -64,7 +72,10 @@ import com.lyang.fitness.R
 import com.lyang.fitness.data.repository.CatalogState
 import com.lyang.fitness.data.repository.ExerciseCatalogRepository
 import com.lyang.fitness.data.repository.MuscleGroupFilter
+import com.lyang.fitness.ui.components.AnatomyMapCache
 import com.lyang.fitness.ui.components.BackdropStyle
+import com.lyang.fitness.ui.components.BodyGender
+import com.lyang.fitness.ui.components.BodySide
 import com.lyang.fitness.ui.components.TransparentScreenBackdrop
 import com.lyang.fitness.ui.components.pressScale
 import com.lyang.fitness.ui.icons.SolarIcon
@@ -73,6 +84,8 @@ import com.lyang.fitness.ui.theme.CoralDark
 import com.lyang.fitness.ui.theme.CoralPrimary
 import com.lyang.fitness.ui.theme.EmeraldGood
 import com.lyang.fitness.ui.theme.SolarOrangeSoft
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 
 private val LibPillShape = RoundedCornerShape(50)
 private val LibBannerCardShape = RoundedCornerShape(22.dp)
@@ -111,6 +124,27 @@ fun ExerciseLibraryScreen(
                 }
             matchesGroup && matchesMistake && matchesQuery
         }
+    }
+
+    var visibleCount by remember(query, selectedFilter, onlyWithMistakes) {
+        mutableIntStateOf(10)
+    }
+    val displayed = remember(filtered, visibleCount) {
+        filtered.take(visibleCount)
+    }
+    val hasMore = visibleCount < filtered.size
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(listState, filtered.size) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+            .filterNotNull()
+            .distinctUntilChanged()
+            .collect { lastVisible ->
+                val totalCount = listState.layoutInfo.totalItemsCount
+                if (totalCount > 0 && lastVisible >= totalCount - 3 && visibleCount < filtered.size) {
+                    visibleCount = (visibleCount + 10).coerceAtMost(filtered.size)
+                }
+            }
     }
 
     val showSpotlight = !pickerMode &&
@@ -202,10 +236,11 @@ fun ExerciseLibraryScreen(
 
                 is CatalogState.Ready -> {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             top = 2.dp,
-                            bottom = if (pickerMode) 24.dp else 104.dp,
+                            bottom = if (pickerMode) 24.dp else 116.dp,
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -398,7 +433,7 @@ fun ExerciseLibraryScreen(
                             }
                         } else {
                             items(
-                                items = filtered,
+                                items = displayed,
                                 key = { it.id },
                                 contentType = { "exercise_item" },
                             ) { exercise ->
@@ -408,6 +443,37 @@ fun ExerciseLibraryScreen(
                                         pickerMode = pickerMode,
                                         onClick = { onSelectExercise(exercise) },
                                     )
+                                }
+                            }
+
+                            item(key = "pagination_footer", contentType = "footer") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp, bottom = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            if (hasMore) {
+                                                visibleCount = (visibleCount + 10).coerceAtMost(filtered.size)
+                                            }
+                                        },
+                                        shape = LibPillShape,
+                                        color = if (hasMore) CoralPrimary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                                    ) {
+                                        Text(
+                                            text = if (hasMore) {
+                                                "${displayed.size} / ${filtered.size} bài • Tải thêm 10"
+                                            } else {
+                                                "Đã hiển thị tất cả ${filtered.size} bài"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (hasMore) CoralPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -785,13 +851,11 @@ private fun ExerciseLibraryCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Vertical color-coded muscle accent bar
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .height(42.dp)
-                        .clip(LibPillShape)
-                        .background(primaryAccent),
+                // Transparent anatomical muscle-preview thumbnail (auto front/back view!)
+                ExerciseMuscleThumbnail(
+                    exercise = exercise,
+                    accentColor = primaryAccent,
+                    modifier = Modifier.size(width = 46.dp, height = 58.dp),
                 )
 
                 Column(
@@ -814,7 +878,7 @@ private fun ExerciseLibraryCard(
                         if (primary != null) {
                             Surface(
                                 shape = LibPillShape,
-                                color = primaryAccent.copy(alpha = 0.13f),
+                                color = primaryAccent.copy(alpha = 0.16f),
                             ) {
                                 Text(
                                     text = "${ExerciseCatalogRepository.muscleLabelVi(primary.name)} $primaryPct%",
@@ -829,7 +893,7 @@ private fun ExerciseLibraryCard(
                         if (exercise.mistakes.isNotEmpty()) {
                             Surface(
                                 shape = LibPillShape,
-                                color = SolarOrangeSoft,
+                                color = CoralPrimary.copy(alpha = 0.16f),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
@@ -928,3 +992,61 @@ private fun muscleAccentColor(rawMuscle: String?): Color = when (rawMuscle) {
     "Front Delts", "Side Delts", "Rear Delts", "Neck", "Biceps", "Triceps", "Forearms" -> Color(0xFF7C3AED)
     else -> CoralPrimary
 }
+
+private val BackFacingMuscles = setOf(
+    "Lats", "Upper Back", "Lower Back", "Traps", "Rear Delts", "Glutes", "Hamstrings", "Triceps", "Calves",
+)
+
+@Composable
+private fun ExerciseMuscleThumbnail(
+    exercise: Exercise,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val side = remember(exercise.id) {
+        val top = exercise.muscles.maxByOrNull { it.share }?.name
+        if (top != null && top in BackFacingMuscles) BodySide.BACK else BodySide.FRONT
+    }
+    val view = remember(side) {
+        AnatomyMapCache.getView(context, BodyGender.MALE, side)
+    }
+    val shareByRawMuscle = remember(exercise.id) {
+        exercise.muscles.associate { it.name to it.share }
+    }
+    val bodyBaseColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+    val muscleIdleColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+
+    Canvas(modifier = modifier) {
+        val anatomy = view ?: return@Canvas
+        val scaleX = size.width / anatomy.width
+        val scaleY = size.height / anatomy.height
+        val s = minOf(scaleX, scaleY)
+        val dx = (size.width - anatomy.width * s) / 2f
+        val dy = (size.height - anatomy.height * s) / 2f
+
+        withTransform({
+            translate(left = dx, top = dy)
+            scale(scaleX = s, scaleY = s, pivot = Offset.Zero)
+            translate(left = -anatomy.minX, top = -anatomy.minY)
+        }) {
+            for (part in anatomy.parts) {
+                val maxShare = if (part.filter == null) {
+                    0f
+                } else {
+                    part.rawMuscleNames.maxOfOrNull { shareByRawMuscle[it] ?: 0f } ?: 0f
+                }
+                val color = when {
+                    part.filter == null -> bodyBaseColor
+                    maxShare >= 0.45f -> accentColor
+                    maxShare >= 0.15f -> accentColor.copy(alpha = 0.45f)
+                    else -> muscleIdleColor
+                }
+                for (path in part.paths) {
+                    drawPath(path = path, color = color)
+                }
+            }
+        }
+    }
+}
+

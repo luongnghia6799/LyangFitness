@@ -20,6 +20,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -41,9 +43,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,9 +61,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -210,28 +221,32 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                 startDestination = ROUTE_MAIN_PAGER,
                 modifier = Modifier.fillMaxSize(),
                 enterTransition = {
-                    slideInHorizontally(
-                        animationSpec = tween(260, easing = SmoothEaseOut),
-                        initialOffsetX = { it },
-                    )
+                    fadeIn(animationSpec = tween(220, easing = SmoothEaseOut)) +
+                        scaleIn(
+                            animationSpec = tween(260, easing = SmoothEaseOut),
+                            initialScale = 0.94f,
+                        )
                 },
                 exitTransition = {
-                    slideOutHorizontally(
-                        animationSpec = tween(260, easing = SmoothEaseOut),
-                        targetOffsetX = { -it / 5 },
-                    )
+                    fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing)) +
+                        scaleOut(
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            targetScale = 1.03f,
+                        )
                 },
                 popEnterTransition = {
-                    slideInHorizontally(
-                        animationSpec = tween(260, easing = SmoothEaseOut),
-                        initialOffsetX = { -it / 5 },
-                    )
+                    fadeIn(animationSpec = tween(200, easing = SmoothEaseOut)) +
+                        scaleIn(
+                            animationSpec = tween(240, easing = SmoothEaseOut),
+                            initialScale = 1.03f,
+                        )
                 },
                 popExitTransition = {
-                    slideOutHorizontally(
-                        animationSpec = tween(250, easing = SmoothEaseOut),
-                        targetOffsetX = { it },
-                    )
+                    fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing)) +
+                        scaleOut(
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            targetScale = 0.94f,
+                        )
                 },
             ) {
                 composable(ROUTE_MAIN_PAGER) {
@@ -340,18 +355,6 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                 composable(
                     route = "exercise_detail/{exerciseId}",
                     arguments = listOf(navArgument("exerciseId") { type = NavType.StringType }),
-                    enterTransition = {
-                        slideInHorizontally(
-                            animationSpec = tween(260, easing = SmoothEaseOut),
-                            initialOffsetX = { it },
-                        )
-                    },
-                    popExitTransition = {
-                        slideOutHorizontally(
-                            animationSpec = tween(250, easing = SmoothEaseOut),
-                            targetOffsetX = { it },
-                        )
-                    },
                 ) { entry ->
                     val id = entry.arguments?.getString("exerciseId").orEmpty()
                     val exercise = viewModel.findExercise(id)
@@ -446,18 +449,6 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
 
                 composable(
                     route = "nutrition",
-                    enterTransition = {
-                        slideInHorizontally(
-                            animationSpec = tween(260, easing = SmoothEaseOut),
-                            initialOffsetX = { it },
-                        )
-                    },
-                    popExitTransition = {
-                        slideOutHorizontally(
-                            animationSpec = tween(240, easing = SmoothEaseOut),
-                            targetOffsetX = { it },
-                        )
-                    },
                 ) {
                     NutritionScreen(
                         meals = meals,
@@ -619,76 +610,198 @@ private fun FloatingPillBottomBar(
             )
         }
 
-        // Center shadowless gradient stadium pill — indicator tracks swipe 1:1 on GPU!
-        Box(
-            modifier = Modifier
-                .height(CapsuleHeightDp)
-                .clip(CircleShape)
-                .background(dockGradient)
-                .border(BorderStroke(1.dp, dockBorderBrush), CircleShape)
-                .padding(CapsuleInnerPaddingDp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
+        // Center shadowless gradient stadium pill — supports swipe tracking AND hold-and-drag!
+        var isDraggingPill by remember { mutableStateOf(false) }
+        var dragTrackPos by remember { mutableFloatStateOf(centerTrackPos) }
+        var lastHapticIdx by remember { mutableIntStateOf(-1) }
+        val innerPadPx = with(density) { CapsuleInnerPaddingDp.toPx() }
+        val tabWidthPx = with(density) { TabWidthDp.toPx() }
+        val maxIdx = (centerTabs.size - 1).toFloat()
+
+        val displayTrackPos = if (isDraggingPill) dragTrackPos else centerTrackPos
+        val displayAlpha = if (isDraggingPill) 1f else indicatorAlpha
+        val activeHoveredIdx = if (isDraggingPill) {
+            dragTrackPos.roundToInt().coerceIn(0, centerTabs.lastIndex)
+        } else {
+            (currentPage - 1).coerceIn(-1, centerTabs.lastIndex)
+        }
+        val pillScaleX by animateFloatAsState(
+            targetValue = if (isDraggingPill) 1.16f else 1f,
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow),
+            label = "dragPillScaleX",
+        )
+        val pillScaleY by animateFloatAsState(
+            targetValue = if (isDraggingPill) 1.14f else 1f,
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow),
+            label = "dragPillScaleY",
+        )
+        val capsuleLiftScale by animateFloatAsState(
+            targetValue = if (isDraggingPill) 1.03f else 1f,
+            animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+            label = "capsuleLift",
+        )
+
+        Box(contentAlignment = Alignment.Center) {
+            // Floating tab label tooltip bubble shown above the dragged pill
+            AnimatedVisibility(
+                visible = isDraggingPill && activeHoveredIdx in centerTabs.indices,
+                enter = fadeIn(tween(120)) + scaleIn(tween(160, easing = SmoothEaseOut), initialScale = 0.8f),
+                exit = fadeOut(tween(140)) + scaleOut(tween(120), targetScale = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset {
+                        val centerOffset = (displayTrackPos - maxIdx / 2f) * stepPx
+                        IntOffset(x = centerOffset.roundToInt(), y = with(density) { (-38).dp.roundToPx() })
+                    },
+            ) {
+                val hoveredLabel = centerTabs.getOrNull(activeHoveredIdx)?.label.orEmpty()
+                Surface(
+                    shape = CircleShape,
+                    color = if (isDark) Color(0xEE1F2432) else Color(0xEE111216),
+                    border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.55f)),
+                ) {
+                    Text(
+                        text = hoveredLabel,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        translationX = centerTrackPos * stepPx
-                        alpha = indicatorAlpha
+                        scaleX = capsuleLiftScale
+                        scaleY = capsuleLiftScale
                     }
-                    .width(TabWidthDp)
-                    .height(ActivePillHeightDp)
+                    .height(CapsuleHeightDp)
                     .clip(CircleShape)
-                    .background(ActivePillGradient),
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TabGapDp),
-            ) {
-                centerTabs.forEach { tab ->
-                    val selected = currentPage == tab.pageIndex
-                    val iconTint by animateColorAsState(
-                        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = tween(180),
-                        label = "tabTint_${tab.pageIndex}",
-                    )
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.08f else 1f,
-                        animationSpec = spring(
-                            dampingRatio = 0.72f,
-                            stiffness = Spring.StiffnessMedium,
+                    .background(dockGradient)
+                    .border(
+                        BorderStroke(
+                            width = if (isDraggingPill) 1.25.dp else 1.dp,
+                            brush = if (isDraggingPill) QuickActionGradient else dockBorderBrush,
                         ),
-                        label = "tabScale_${tab.pageIndex}",
+                        CircleShape,
                     )
-                    val tabInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .width(TabWidthDp)
-                            .height(ActivePillHeightDp)
-                            .clip(CircleShape)
-                            .clickable(
-                                interactionSource = tabInteraction,
-                                indication = null,
-                                onClick = {
-                                    if (!selected) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    onSelectTab(tab)
-                                },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        SolarIcon(
-                            icon = tab.solarIcon(),
-                            contentDescription = tab.label,
-                            tint = iconTint,
-                            secondaryTint = iconTint.copy(alpha = if (selected) 0.45f else 0.34f),
-                            size = 21.dp,
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = iconScale
-                                scaleY = iconScale
+                    .pointerInput(centerTabs.size) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { startOffset ->
+                                isDraggingPill = true
+                                val pos = ((startOffset.x - innerPadPx - tabWidthPx / 2f) / stepPx)
+                                    .coerceIn(-0.08f, maxIdx + 0.08f)
+                                dragTrackPos = pos
+                                val idx = pos.roundToInt().coerceIn(0, centerTabs.lastIndex)
+                                lastHapticIdx = idx
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            },
+                            onDragEnd = {
+                                val targetIdx = dragTrackPos.roundToInt().coerceIn(0, centerTabs.lastIndex)
+                                isDraggingPill = false
+                                lastHapticIdx = -1
+                                onSelectTab(centerTabs[targetIdx])
+                            },
+                            onDragCancel = {
+                                isDraggingPill = false
+                                lastHapticIdx = -1
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                val pos = ((change.position.x - innerPadPx - tabWidthPx / 2f) / stepPx)
+                                    .coerceIn(-0.08f, maxIdx + 0.08f)
+                                dragTrackPos = pos
+                                val idx = pos.roundToInt().coerceIn(0, centerTabs.lastIndex)
+                                if (idx != lastHapticIdx) {
+                                    lastHapticIdx = idx
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
                             },
                         )
+                    }
+                    .padding(CapsuleInnerPaddingDp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            translationX = displayTrackPos * stepPx
+                            alpha = displayAlpha
+                            scaleX = pillScaleX
+                            scaleY = pillScaleY
+                        }
+                        .width(TabWidthDp)
+                        .height(ActivePillHeightDp)
+                        .clip(CircleShape)
+                        .background(ActivePillGradient)
+                        .then(
+                            if (isDraggingPill) {
+                                Modifier.border(BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)), CircleShape)
+                            } else {
+                                Modifier
+                            }
+                        ),
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TabGapDp),
+                ) {
+                    centerTabs.forEachIndexed { index, tab ->
+                        val selected = if (isDraggingPill) {
+                            index == activeHoveredIdx
+                        } else {
+                            currentPage == tab.pageIndex
+                        }
+                        val iconTint by animateColorAsState(
+                            targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            animationSpec = tween(140),
+                            label = "tabTint_${tab.pageIndex}",
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = when {
+                                selected && isDraggingPill -> 1.22f
+                                selected -> 1.08f
+                                else -> 1f
+                            },
+                            animationSpec = spring(
+                                dampingRatio = 0.65f,
+                                stiffness = Spring.StiffnessMedium,
+                            ),
+                            label = "tabScale_${tab.pageIndex}",
+                        )
+                        val tabInteraction = remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .width(TabWidthDp)
+                                .height(ActivePillHeightDp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = tabInteraction,
+                                    indication = null,
+                                    onClick = {
+                                        if (!selected) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        onSelectTab(tab)
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SolarIcon(
+                                icon = tab.solarIcon(),
+                                contentDescription = tab.label,
+                                tint = iconTint,
+                                secondaryTint = iconTint.copy(alpha = if (selected) 0.45f else 0.34f),
+                                size = 21.dp,
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                },
+                            )
+                        }
                     }
                 }
             }

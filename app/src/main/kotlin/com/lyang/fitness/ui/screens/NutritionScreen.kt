@@ -253,54 +253,30 @@ fun NutritionScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        // Top App Bar
+        // Minimal Icon-Only Top Bar: [←]   [< Hôm nay • 30/12 >]   [⚙]
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Quay lại",
-                )
+            Surface(
+                onClick = onBack,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Quay lại",
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Dinh dưỡng & Quét calo",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (hasAnyApiKey) {
-                        "Gemini • ${NutritionPreferences.normalizeModelId(modelName)}"
-                    } else {
-                        "Chưa cài Gemini API Key"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (hasAnyApiKey) EmeraldGood else AmberWarn,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            IconButton(onClick = { showSettingsDialog = true }) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Cài đặt mục tiêu & API Key",
-                )
-            }
-        }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            // 1. Date selector bar
-            item(key = "date_bar") {
+            Box(modifier = Modifier.weight(1f)) {
                 DateSwitcherBar(
                     selectedDate = selectedDate,
                     canGoNext = !isToday,
@@ -309,7 +285,33 @@ fun NutritionScreen(
                 )
             }
 
-            // 2. Daily Calories & Macros Summary Card
+            Surface(
+                onClick = { showSettingsDialog = true },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(
+                    1.dp,
+                    if (hasAnyApiKey) EmeraldGood.copy(alpha = 0.45f) else AmberWarn.copy(alpha = 0.65f),
+                ),
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Cài đặt",
+                        tint = if (hasAnyApiKey) MaterialTheme.colorScheme.onSurface else AmberWarn,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // 1. Daily Calories & Macros Summary Card
             item(key = "summary_card") {
                 DailyNutritionSummaryCard(
                     consumedCalories = totalCalories,
@@ -655,7 +657,7 @@ private fun DailyNutritionSummaryCard(
                     color = if (isOver) {
                         MaterialTheme.colorScheme.errorContainer
                     } else {
-                        SolarOrangeSoft
+                        CoralPrimary.copy(alpha = 0.16f)
                     },
                     modifier = Modifier.clickable(onClick = onEditGoals),
                 ) {
@@ -772,8 +774,8 @@ private fun ScanActionStrip(
     ) {
         Box(
             modifier = Modifier
-                .weight(1.4f)
-                .height(54.dp)
+                .weight(1.35f)
+                .height(52.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(
                     Brush.linearGradient(colors = listOf(Color(0xFFFF8A2B), CoralPrimary, CoralDark))
@@ -781,49 +783,29 @@ private fun ScanActionStrip(
                 .clickable(onClick = onCaptureClick),
             contentAlignment = Alignment.Center,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CameraAlt,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = "Chụp ảnh AI",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.CameraAlt,
+                contentDescription = "Chụp ảnh AI",
+                tint = Color.White,
+                modifier = Modifier.size(24.dp),
+            )
         }
 
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
             modifier = Modifier
                 .weight(1f)
-                .height(54.dp)
+                .height(52.dp)
                 .clickable(onClick = onGalleryClick),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.PhotoLibrary,
-                    contentDescription = null,
+                    contentDescription = "Chọn từ thư viện",
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Thư viện",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -831,21 +813,18 @@ private fun ScanActionStrip(
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
             modifier = Modifier
-                .height(54.dp)
+                .weight(0.75f)
+                .height(52.dp)
                 .clickable(onClick = onManualClick),
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = "Nhập tay",
                     tint = CoralPrimary,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(24.dp),
                 )
             }
         }
@@ -986,26 +965,27 @@ private fun AnalyzedMealReviewCard(
     onCancel: () -> Unit,
 ) {
     val totalKcal = state.items.sumOf { it.calories }
-    val totalP = state.items.sumOf { it.proteinG }
-    val totalC = state.items.sumOf { it.carbG }
-    val totalF = state.items.sumOf { it.fatG }
+    val totalP = state.items.sumOf { it.proteinG }.roundToInt()
+    val totalC = state.items.sumOf { it.carbG }.roundToInt()
+    val totalF = state.items.sumOf { it.fatG }.roundToInt()
 
     Surface(
         shape = NutritionCardShape,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.5.dp, CoralPrimary.copy(alpha = 0.55f)),
+        border = BorderStroke(1.25.dp, CoralPrimary.copy(alpha = 0.55f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // Compact Header: [Photo]  [Inline Title]  [×]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (state.previewBitmap != null) {
                     Image(
@@ -1013,108 +993,211 @@ private fun AnalyzedMealReviewCard(
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(60.dp)
-                            .clip(RoundedCornerShape(16.dp)),
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(14.dp)),
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Kết quả phân tích AI",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = CoralPrimary,
-                    )
-                    Text(
-                        text = "$totalKcal kcal • P ${totalP.roundToInt()}g • C ${totalC.roundToInt()}g • F ${totalF.roundToInt()}g",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                IconButton(onClick = onCancel) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Huỷ kết quả")
+                OutlinedTextField(
+                    value = state.mealTitle,
+                    onValueChange = onTitleChange,
+                    placeholder = { Text("Tên bữa ăn") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CoralPrimary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        cursorColor = CoralPrimary,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    onClick = onCancel,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Huỷ",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
 
-            OutlinedTextField(
-                value = state.mealTitle,
-                onValueChange = onTitleChange,
-                label = { Text("Tên bữa ăn") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-            )
-
-            // Meal type selector chips
+            // Single non-wrapping Hero Kcal + Macro Pills Row
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                MealType.entries.forEach { type ->
-                    FilterChip(
-                        selected = state.mealType == type,
-                        onClick = { onMealTypeChange(type) },
-                        label = { Text(type.labelVi) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = SolarOrangeSoft,
-                            selectedLabelColor = CoralDark,
-                        ),
-                    )
-                }
-            }
-
-            if (state.summaryNote.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = CoralPrimary.copy(alpha = 0.16f),
                 ) {
                     Text(
-                        text = "💡 ${state.summaryNote}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(10.dp),
+                        text = "$totalKcal kcal",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = CoralPrimary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CompactMacroBadge(label = "P", value = "${totalP}g", color = ProteinColor)
+                    CompactMacroBadge(label = "C", value = "${totalC}g", color = CarbColor)
+                    CompactMacroBadge(label = "F", value = "${totalF}g", color = FatColor)
+                }
+            }
+
+            // Full-width 4-way Segmented Meal Type Pill (Sáng | Trưa | Tối | Phụ — zero clipping!)
+            val shortLabels = remember {
+                mapOf(
+                    MealType.BREAKFAST to "Sáng",
+                    MealType.LUNCH to "Trưa",
+                    MealType.DINNER to "Tối",
+                    MealType.SNACK to "Phụ",
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    MealType.entries.forEach { type ->
+                        val selected = state.mealType == type
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(
+                                    if (selected) CoralPrimary else Color.Transparent
+                                )
+                                .clickable { onMealTypeChange(type) }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = shortLabels[type] ?: type.labelVi,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Compact muted AI note (max 2 lines)
+            if (state.summaryNote.isNotBlank()) {
+                Text(
+                    text = state.summaryNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+            }
+
+            // Detected items
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.items.forEach { item ->
+                    DetectedItemRow(
+                        item = item,
+                        onScale = { newGrams -> onScaleItem(item, newGrams) },
+                        onEdit = { onEditItem(item) },
+                        onRemove = { onRemoveItem(item.id) },
                     )
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-
-            state.items.forEach { item ->
-                DetectedItemRow(
-                    item = item,
-                    onScale = { newGrams -> onScaleItem(item, newGrams) },
-                    onEdit = { onEditItem(item) },
-                    onRemove = { onRemoveItem(item.id) },
-                )
-            }
-
-            OutlinedButton(
-                onClick = onAddExtraItem,
+            // Clean Action Row: [+]  [Lưu • 642 kcal]
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Thêm món khác")
-            }
+                Surface(
+                    onClick = onAddExtraItem,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = "Thêm món khác",
+                            tint = CoralPrimary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
 
-            Button(
-                onClick = onSaveMeal,
-                enabled = state.items.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = CoralPrimary),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-            ) {
-                Text(
-                    text = "Lưu vào nhật ký ($totalKcal kcal)",
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (state.items.isNotEmpty()) {
+                                Brush.linearGradient(listOf(Color(0xFFFF8A2B), CoralPrimary, CoralDark))
+                            } else {
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.surfaceVariant,
+                                        MaterialTheme.colorScheme.surfaceVariant,
+                                    )
+                                )
+                            }
+                        )
+                        .clickable(enabled = state.items.isNotEmpty(), onClick = onSaveMeal),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Lưu • $totalKcal kcal",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.sp,
+                        color = if (state.items.isNotEmpty()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun CompactMacroBadge(
+    label: String,
+    value: String,
+    color: Color,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = color.copy(alpha = 0.14f),
+    ) {
+        Text(
+            text = "$label $value",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = color,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+        )
     }
 }
 
@@ -1272,7 +1355,7 @@ private fun SavedMealCard(
                         modifier = Modifier
                             .size(54.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(SolarOrangeSoft),
+                            .background(CoralPrimary.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -1370,7 +1453,7 @@ private fun EmptyMealsCard(onCaptureClick: () -> Unit) {
                 modifier = Modifier
                     .size(52.dp)
                     .clip(CircleShape)
-                    .background(SolarOrangeSoft),
+                    .background(CoralPrimary.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
