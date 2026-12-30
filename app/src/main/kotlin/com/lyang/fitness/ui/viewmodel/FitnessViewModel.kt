@@ -1,12 +1,23 @@
 package com.lyang.fitness.ui.viewmodel
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import app.talktofit.exerciseplayer.Exercise
 import app.talktofit.exerciseplayer.ExerciseLibrary
 import app.talktofit.exerciseplayer.ExerciseSex
+import com.lyang.fitness.BuildConfig
 import com.lyang.fitness.LyangFitnessApp
+import com.lyang.fitness.data.update.AppUpdateChecker
+import com.lyang.fitness.data.update.UpdateCheckState
 import com.lyang.fitness.data.model.ActiveExerciseBlock
 import com.lyang.fitness.data.model.ActiveSetEntry
 import com.lyang.fitness.data.model.ActiveWorkoutState
@@ -39,6 +50,17 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
     private val _preferredSex = MutableStateFlow(ExerciseSex.MALE)
     val preferredSex: StateFlow<ExerciseSex> = _preferredSex.asStateFlow()
 
+    private val _userAvatar = MutableStateFlow<Bitmap?>(null)
+    val userAvatar: StateFlow<Bitmap?> = _userAvatar.asStateFlow()
+
+    private val _updateState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
+    val updateState: StateFlow<UpdateCheckState> = _updateState.asStateFlow()
+
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
+    private val avatarFile: File get() = File(app.filesDir, "user_avatar.jpg")
+
     private val _activeWorkout = MutableStateFlow<ActiveWorkoutState?>(null)
     val activeWorkout: StateFlow<ActiveWorkoutState?> = _activeWorkout.asStateFlow()
 
@@ -60,6 +82,85 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             fitnessRepo.refreshAll()
+        }
+        viewModelScope.launch {
+            loadSavedAvatar()
+        }
+        viewModelScope.launch {
+            delay(2_200L)
+            checkForUpdates(silent = true)
+        }
+    }
+
+    fun checkForUpdates(silent: Boolean = false) {
+        if (_updateState.value is UpdateCheckState.Checking) return
+        viewModelScope.launch {
+            if (!silent) {
+                _updateState.value = UpdateCheckState.Checking
+            }
+            val result = AppUpdateChecker.checkLatestRelease(
+                localSha = BuildConfig.GIT_SHA,
+                githubRepo = BuildConfig.GITHUB_REPO,
+            )
+            if (silent && result is UpdateCheckState.Error) {
+                // Don't bother user with network errors on silent background launch check
+                _updateState.value = UpdateCheckState.Idle
+                return@launch
+            }
+            _updateState.value = result
+            if (result is UpdateCheckState.UpdateAvailable) {
+                _showUpdateDialog.value = true
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
+    }
+
+    private suspend fun loadSavedAvatar() {
+        val loaded = withContext(Dispatchers.IO) {
+            if (!avatarFile.exists()) return@withContext null
+            runCatching { BitmapFactory.decodeFile(avatarFile.absolutePath) }.getOrNull()
+        }
+        _userAvatar.value = loaded
+    }
+
+    fun updateUserAvatar(uri: Uri) {
+        viewModelScope.launch {
+            val savedBitmap = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = app.contentResolver.openInputStream(uri)?.use { input ->
+                        BitmapFactory.decodeStream(input)
+                    } ?: return@runCatching null
+
+                    // Center-crop square and scale cleanly to 320x320 for crisp, lightweight avatar
+                    val side = minOf(raw.width, raw.height)
+                    val left = (raw.width - side) / 2
+                    val top = (raw.height - side) / 2
+                    val square = Bitmap.createBitmap(raw, left, top, side, side, Matrix(), true)
+                    val scaled = Bitmap.createScaledBitmap(square, 320, 320, true)
+                    if (square != raw && square != scaled) square.recycle()
+                    if (raw != scaled) raw.recycle()
+
+                    FileOutputStream(avatarFile).use { out ->
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    }
+                    scaled
+                }.getOrNull()
+            }
+            if (savedBitmap != null) {
+                _userAvatar.value = savedBitmap
+            }
+        }
+    }
+
+    fun clearUserAvatar() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { if (avatarFile.exists()) avatarFile.delete() }
+            }
+            _userAvatar.value = null
         }
     }
 
@@ -100,14 +201,13 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
 
     fun startWorkoutFromRoutine(routine: Routine) {
         val now = System.currentTimeMillis()
-        val blocks = routine.exercises.map { ex ->
-            val previousSets = fitnessRepo.getLastSetsForExercise(ex.exerciseId)
+        // Zero DB I/O on Main Thread so navigation transition is locked 120fps!
+        val initialBlocks = routine.exercises.map { ex ->
             val sets = (1..ex.targetSets).map { setNum ->
-                val prev = previousSets.getOrNull(setNum - 1)
                 ActiveSetEntry(
                     setNumber = setNum,
-                    weightInput = prev?.weightKg?.let(::formatCleanNumber) ?: "",
-                    repsInput = prev?.reps?.toString() ?: ex.targetReps.toString(),
+                    weightInput = "",
+                    repsInput = ex.targetReps.toString(),
                     completed = false,
                 )
             }
@@ -122,9 +222,36 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
             routineId = routine.id,
             title = routine.name,
             startedAt = now,
-            exercises = blocks,
+            exercises = initialBlocks,
         )
         startStopwatch(now)
+
+        // Pre-fill previous weights/reps asynchronously off the UI thread
+        val exerciseIds = routine.exercises.map { it.exerciseId }.distinct()
+        if (exerciseIds.isNotEmpty()) {
+            viewModelScope.launch {
+                val historyByEx = withContext(Dispatchers.IO) {
+                    exerciseIds.associateWith { id -> fitnessRepo.getLastSetsForExercise(id) }
+                }
+                _activeWorkout.update { state ->
+                    if (state == null || state.startedAt != now) return@update state
+                    val enriched = state.exercises.map { block ->
+                        val prevSets = historyByEx[block.exerciseId].orEmpty()
+                        if (prevSets.isEmpty()) return@map block
+                        val updatedSets = block.sets.mapIndexed { idx, entry ->
+                            if (entry.completed || entry.weightInput.isNotEmpty()) return@mapIndexed entry
+                            val prev = prevSets.getOrNull(idx) ?: return@mapIndexed entry
+                            entry.copy(
+                                weightInput = formatCleanNumber(prev.weightKg),
+                                repsInput = prev.reps.toString(),
+                            )
+                        }
+                        block.copy(sets = updatedSets)
+                    }
+                    state.copy(exercises = enriched)
+                }
+            }
+        }
     }
 
     fun addExerciseToActiveWorkout(exercise: Exercise) {

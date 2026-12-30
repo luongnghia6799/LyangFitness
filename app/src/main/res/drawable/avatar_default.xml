@@ -1,0 +1,74 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+
+    <!-- Transparent background — crisp minimal athletic bust avatar -->
+
+    <!-- Soft orange orbital halo ring behind avatar -->
+    <path
+        android:pathData="M48,48 m-42,0 a42,42 0 1,0 84,0 a42,42 0 1,0 -84,0"
+        android:strokeColor="#33FF6B00"
+        android:strokeWidth="2.5" />
+
+    <!-- Athletic shoulders & jersey (Solar Orange gradient) -->
+    <path android:pathData="M18,82 C20,64 31,56 48,56 C65,56 76,64 78,82 C70,89 59,92 48,92 C37,92 26,89 18,82 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="22"
+                android:startY="56"
+                android:endX="74"
+                android:endY="92"
+                android:type="linear">
+                <item android:color="#FFFF9338" android:offset="0.0" />
+                <item android:color="#FFFF6B00" android:offset="0.6" />
+                <item android:color="#FFE05200" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Collar V-accent -->
+    <path
+        android:pathData="M40,56 L48,66 L56,56"
+        android:strokeColor="#40FFFFFF"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Neck -->
+    <path
+        android:pathData="M42,48 H54 V58 C54,60 51.5,62 48,62 C44.5,62 42,60 42,58 Z"
+        android:fillColor="#FFF4C29F" />
+
+    <!-- Head -->
+    <path
+        android:pathData="M48,22 C57.5,22 64,29 64,38.5 C64,47.5 57.2,54.5 48,54.5 C38.8,54.5 32,47.5 32,38.5 C32,29 38.5,22 48,22 Z"
+        android:fillColor="#FFFFD2B3" />
+
+    <!-- Stylish minimal dark hair sweep -->
+    <path
+        android:pathData="M31,37 C30.5,25.5 38,17 49,17 C59.5,17 65.5,24 65,35 C63.5,29.5 58.5,26.5 51,26.5 C43.5,26.5 37,29.5 31,37 Z"
+        android:fillColor="#FF1B1E28" />
+
+    <!-- Sport headband in vibrant Solar Orange -->
+    <path
+        android:pathData="M32.5,31.5 C38.5,28.5 57.5,28.5 63.5,31.5"
+        android:strokeColor="#FFFF6B00"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round" />
+
+    <!-- Minimal friendly eyes & confident smile -->
+    <path
+        android:pathData="M42,40 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0"
+        android:fillColor="#FF1B1E28" />
+    <path
+        android:pathData="M54,40 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0"
+        android:fillColor="#FF1B1E28" />
+    <path
+        android:pathData="M43.5,46.5 C45.2,48.6 50.8,48.6 52.5,46.5"
+        android:strokeColor="#FF1B1E28"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round" />
+</vector>

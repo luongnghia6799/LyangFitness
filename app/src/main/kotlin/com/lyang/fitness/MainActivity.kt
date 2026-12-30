@@ -12,6 +12,7 @@ import com.lyang.fitness.ui.viewmodel.FitnessViewModel
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        splashScreen.setOnExitAnimationListener { it.remove() }
         enableEdgeToEdge()
         setContent {
             LyangFitnessTheme {

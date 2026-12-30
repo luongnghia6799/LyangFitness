@@ -21,7 +21,11 @@ enum class MuscleGroupFilter(val labelVi: String, val rawMuscles: Set<String>) {
 
 sealed interface CatalogState {
     data object Loading : CatalogState
-    data class Ready(val exercises: List<Exercise>) : CatalogState
+    data class Ready(
+        val exercises: List<Exercise>,
+        val countsByGroup: Map<MuscleGroupFilter, Int> = emptyMap(),
+        val spotlightExercises: List<Exercise> = emptyList(),
+    ) : CatalogState
     data class MissingAssets(val message: String) : CatalogState
 }
 
@@ -40,7 +44,21 @@ class ExerciseCatalogRepository(context: Context) {
             try {
                 val list = library.exercises().sortedBy { it.name }
                 byId = list.associateBy { it.id }
-                _state.value = CatalogState.Ready(list)
+                val counts = MuscleGroupFilter.entries.associateWith { group ->
+                    if (group == MuscleGroupFilter.ALL) list.size
+                    else list.count { ex ->
+                        ex.muscles.any { it.name in group.rawMuscles && it.share >= 0.4f }
+                    }
+                }
+                val spotlight = list
+                    .filter { it.mistakes.size >= 2 }
+                    .sortedByDescending { it.mistakes.size }
+                    .take(8)
+                _state.value = CatalogState.Ready(
+                    exercises = list,
+                    countsByGroup = counts,
+                    spotlightExercises = spotlight,
+                )
             } catch (e: Exception) {
                 _state.value = CatalogState.MissingAssets(
                     "Chưa tìm thấy dữ liệu 3D trong app/src/main/assets/data.\n" +

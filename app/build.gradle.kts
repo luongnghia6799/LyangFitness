@@ -1,7 +1,16 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose)
 }
+
+val currentGitSha: String = providers.exec {
+    workingDir = rootProject.projectDir
+    commandLine("git", "rev-parse", "HEAD")
+    isIgnoreExitValue = true
+}.standardOutput.asText.get().trim().takeIf { it.matches(Regex("[0-9a-fA-F]{7,40}")) } ?: "dev"
+val releaseKeystoreFile = rootProject.file("keystore/lyang-release.jks")
 
 android {
     namespace = "com.lyang.fitness"
@@ -13,11 +22,32 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
+
+        buildConfigField("String", "GIT_SHA", "\"$currentGitSha\"")
+        buildConfigField("String", "GITHUB_REPO", "\"luongnghia6799/LyangFitness\"")
+    }
+
+    signingConfigs {
+        if (releaseKeystoreFile.exists()) {
+            create("release") {
+                val propsFile = rootProject.file("keystore/keystore.properties")
+                val props = Properties()
+                if (propsFile.exists()) {
+                    propsFile.inputStream().use { props.load(it) }
+                }
+                storeFile = releaseKeystoreFile
+                storePassword = props.getProperty("storePassword", "lyangfitness2026")
+                keyAlias = props.getProperty("keyAlias", "lyang")
+                keyPassword = props.getProperty("keyPassword", "lyangfitness2026")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -27,6 +57,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     // Keep 3D motion .bin files uncompressed so OpenGL player loads them quickly.

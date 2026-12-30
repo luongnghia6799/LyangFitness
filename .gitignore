@@ -11,4 +11,11 @@ captures/
 
 # 3D exercise assets (~300 MB) are synced from cihataykas/talktofit-3d-exercises
 # Run ./scripts/sync-exercise-data.sh (macOS/Linux) or .\scripts\sync-exercise-data.ps1 (Windows)
-app/src/main/assets/data/
+app/src/main/assets/data/*
+!app/src/main/assets/data/anatomy_map.json
+
+# Local signing keys and raw design source banners
+keystore/
+*.jks
+*.keystore
+BANNER/
