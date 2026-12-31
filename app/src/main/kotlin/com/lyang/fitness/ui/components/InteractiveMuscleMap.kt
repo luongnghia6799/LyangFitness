@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lyang.fitness.data.repository.MuscleGroupFilter
 import com.lyang.fitness.ui.theme.CoralPrimary
+import com.lyang.fitness.ui.theme.SolarOrangeLight
 import com.lyang.fitness.ui.theme.SolarOrangeSoft
 import org.json.JSONObject
 
@@ -258,7 +259,7 @@ fun InteractiveMuscleMapSheetContent(
     val muscleIdleColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f)
     val muscleStrokeColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
     val muscleSelectedColor = CoralPrimary
-    val muscleHoveredColor = Color(0xFFFF852B)
+    val muscleHoveredColor = SolarOrangeLight
 
     fun hitTest(pos: Offset, canvasSize: Size): ParsedAnatomyPart? {
         val view = anatomyView ?: return null

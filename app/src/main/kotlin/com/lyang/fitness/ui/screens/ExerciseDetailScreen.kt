@@ -1,5 +1,6 @@
 package com.lyang.fitness.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -92,21 +93,11 @@ private val DetailPillShape = RoundedCornerShape(50)
 private val DetailConsoleShape = RoundedCornerShape(28.dp)
 private val DetailDialogShape = RoundedCornerShape(28.dp)
 
-private val PlayBtnGradient = Brush.linearGradient(
-    colors = listOf(Color(0xFFFF9338), CoralPrimary, CoralDark),
-)
-private val LightConsoleGradient = Brush.verticalGradient(
-    colors = listOf(Color(0xFAFFFFFF), Color(0xF5EFEFF4)),
-)
-private val DarkConsoleGradient = Brush.verticalGradient(
-    colors = listOf(Color(0xF5252A38), Color(0xF5161922)),
-)
-private val LightConsoleBorder = Brush.verticalGradient(
-    colors = listOf(Color(0xFFFFFFFF), Color(0xFFDCDCE4)),
-)
-private val DarkConsoleBorder = Brush.verticalGradient(
-    colors = listOf(Color(0x45FFFFFF), Color(0x18FFFFFF)),
-)
+private val PlayBtnFill: Color get() = CoralPrimary.copy(alpha = 0.92f)
+private val LightConsoleGlass = Color(0xCCFFFFFF)
+private val DarkConsoleGlass = Color(0xB8181D2A)
+private val LightConsoleRim = Color(0x240F172A)
+private val DarkConsoleRim = Color(0x2EFFFFFF)
 
 @Composable
 fun ExerciseDetailScreen(
@@ -134,31 +125,45 @@ fun ExerciseDetailScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var exiting by remember { mutableStateOf(false) }
     var mount3DPlayer by remember { mutableStateOf(false) }
+    var firstFrameReady by remember(exercise.id) { mutableStateOf(false) }
     var reveal3D by remember { mutableStateOf(false) }
 
-    // Wait for slide-in transition before mounting GLSurfaceView, then fade out matching curtain
+    // Wait for enter slide transition before mounting GLSurfaceView, then lift curtain once first 3D frame renders
     LaunchedEffect(isScreenActive, exiting) {
         if (isScreenActive && !exiting) {
             delay(265L)
             mount3DPlayer = true
-            delay(80L)
-            reveal3D = true
+            // Safety fallback so curtain always lifts even if onFrame does not fire
+            delay(450L)
+            if (!exiting) reveal3D = true
         } else {
             reveal3D = false
             mount3DPlayer = false
         }
     }
 
+    LaunchedEffect(mount3DPlayer, firstFrameReady, exiting) {
+        if (mount3DPlayer && firstFrameReady && !exiting) {
+            reveal3D = true
+        }
+    }
+
     val curtainAlpha by animateFloatAsState(
         targetValue = if (reveal3D) 0f else 1f,
-        animationSpec = tween(220),
+        animationSpec = tween(180),
         label = "detail3DCurtain",
     )
 
     fun handleBack() {
+        if (exiting) return
         exiting = true
+        reveal3D = false
         mount3DPlayer = false
         onBack()
+    }
+
+    BackHandler(enabled = !exiting) {
+        handleBack()
     }
 
     fun toggleMistake(mistake: Exercise.Mistake) {
@@ -173,8 +178,8 @@ fun ExerciseDetailScreen(
         }
     }
 
-    val consoleGradient = if (isDark) DarkConsoleGradient else LightConsoleGradient
-    val consoleBorder = if (isDark) DarkConsoleBorder else LightConsoleBorder
+    val consoleFill = if (isDark) DarkConsoleGlass else LightConsoleGlass
+    val consoleRim = if (isDark) DarkConsoleRim else LightConsoleRim
     val primarySummary = remember(exercise.id) {
         exercise.muscles
             .sortedByDescending { it.share }
@@ -211,7 +216,10 @@ fun ExerciseDetailScreen(
                     theme = if (isDark) ExerciseTheme.DARK else ExerciseTheme.LIGHT,
                     accent = CoralPrimary,
                     onMuscle = { selectedMuscle = it },
-                    onFrame = { frame = it },
+                    onFrame = { f ->
+                        frame = f
+                        if (!firstFrameReady) firstFrameReady = true
+                    },
                     onError = { playerError = it.message ?: it.toString() },
                 )
             }
@@ -329,7 +337,7 @@ fun ExerciseDetailScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(PlayBtnGradient)
+                            .background(PlayBtnFill)
                             .clickable { showAddDialog = true },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -406,13 +414,13 @@ fun ExerciseDetailScreen(
                 }
             }
 
-            // Unified Shadowless Gradient Glass Console (Mistakes + Playback)
+            // Flat Frosted-Glass Console (Mistakes + Playback)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(DetailConsoleShape)
-                    .background(consoleGradient)
-                    .border(BorderStroke(1.dp, consoleBorder), DetailConsoleShape)
+                    .background(consoleFill)
+                    .border(BorderStroke(0.85.dp, consoleRim), DetailConsoleShape)
                     .padding(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -474,7 +482,7 @@ fun ExerciseDetailScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(PlayBtnGradient)
+                            .background(PlayBtnFill)
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 playing = !playing
@@ -500,9 +508,10 @@ fun ExerciseDetailScreen(
                     }
 
                     val maxFrame = (exercise.frames - 1).coerceAtLeast(1)
-                    val progress = (frame.coerceIn(0, maxFrame).toFloat() / maxFrame.toFloat()).coerceIn(0f, 1f)
                     SmoothFrameScrubber(
-                        progress = progress,
+                        progressProvider = {
+                            (frame.coerceIn(0, maxFrame).toFloat() / maxFrame.toFloat()).coerceIn(0f, 1f)
+                        },
                         onSeek = { p ->
                             playing = false
                             seekTarget = (p * maxFrame).toInt().coerceIn(0, maxFrame)
@@ -562,7 +571,7 @@ fun ExerciseDetailScreen(
 
 @Composable
 private fun SmoothFrameScrubber(
-    progress: Float,
+    progressProvider: () -> Float,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -613,6 +622,7 @@ private fun SmoothFrameScrubber(
                 cornerRadius = corner,
             )
 
+            val progress = progressProvider().coerceIn(0f, 1f)
             val activeW = (usableW * progress).coerceIn(0f, usableW)
             if (activeW > 0f) {
                 drawRoundRect(

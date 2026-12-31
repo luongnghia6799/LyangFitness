@@ -11,6 +11,17 @@ val currentGitSha: String = providers.exec {
     isIgnoreExitValue = true
 }.standardOutput.asText.get().trim().takeIf { it.matches(Regex("[0-9a-fA-F]{7,40}")) } ?: "dev"
 val releaseKeystoreFile = rootProject.file("keystore/lyang-release.jks")
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+val defaultGeminiApiKey: String = (
+    localProperties.getProperty("GEMINI_API_KEY")
+        ?: System.getenv("GEMINI_API_KEY")
+        ?: ""
+).trim().replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
     namespace = "com.lyang.fitness"
@@ -20,11 +31,12 @@ android {
         applicationId = "com.lyang.fitness"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         buildConfigField("String", "GIT_SHA", "\"$currentGitSha\"")
         buildConfigField("String", "GITHUB_REPO", "\"luongnghia6799/LyangFitness\"")
+        buildConfigField("String", "DEFAULT_GEMINI_API_KEY", "\"$defaultGeminiApiKey\"")
     }
 
     signingConfigs {

@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,6 +44,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -126,6 +128,9 @@ fun BodyStatsScreen(
     onChangeSex: (ExerciseSex) -> Unit,
     onAddMetric: (BodyMetric) -> Unit,
     onDeleteMetric: (Long) -> Unit,
+    todayCalories: Int = 0,
+    calorieGoal: Int = 2000,
+    onOpenNutrition: () -> Unit = {},
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
@@ -261,6 +266,14 @@ fun BodyStatsScreen(
                     }
                 }
             }
+
+            // 2b. Nutrition & AI Food Calorie Scanner Entry Card
+            com.lyang.fitness.ui.components.CalorieScannerEntryCard(
+                todayCalories = todayCalories,
+                calorieGoal = calorieGoal,
+                onClick = onOpenNutrition,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
 
             // 3. Compact History Entry Card (opens virtualized Bottom Sheet on tap)
             if (metrics.isNotEmpty() && latest != null) {

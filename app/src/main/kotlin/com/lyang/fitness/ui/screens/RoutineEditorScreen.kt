@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.sp
 import com.lyang.fitness.data.model.Routine
 import com.lyang.fitness.data.model.RoutineExercise
 import com.lyang.fitness.data.repository.CatalogState
+import com.lyang.fitness.ui.components.BackdropStyle
+import com.lyang.fitness.ui.components.TransparentScreenBackdrop
 import com.lyang.fitness.ui.icons.SolarIcon
 import com.lyang.fitness.ui.icons.SolarIcons
 import com.lyang.fitness.ui.theme.CoralPrimary
@@ -81,13 +83,19 @@ fun RoutineEditorScreen(
     }
     var showPicker by remember { mutableStateOf(false) }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .navigationBarsPadding()
-            .imePadding(),
+            .background(MaterialTheme.colorScheme.background),
     ) {
+        TransparentScreenBackdrop(style = BackdropStyle.LIBRARY)
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .imePadding(),
+        ) {
         // 1. Custom Clean Header Bar
         Row(
             modifier = Modifier
@@ -359,6 +367,7 @@ fun RoutineEditorScreen(
                 }
             }
         }
+    }
     }
 
     if (showPicker) {

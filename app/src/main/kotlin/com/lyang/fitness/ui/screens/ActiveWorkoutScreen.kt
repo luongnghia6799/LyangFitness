@@ -1,5 +1,10 @@
 package com.lyang.fitness.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -60,6 +65,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,7 +81,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -103,8 +111,10 @@ import com.lyang.fitness.ui.icons.SolarIcons
 import com.lyang.fitness.ui.theme.CoralDark
 import com.lyang.fitness.ui.theme.CoralPrimary
 import com.lyang.fitness.ui.theme.EmeraldGood
+import com.lyang.fitness.ui.theme.SolarAccentTint
 import com.lyang.fitness.ui.theme.SolarOrangeLight
 import com.lyang.fitness.ui.theme.SolarOrangeSoft
+import kotlinx.coroutines.delay
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -114,9 +124,10 @@ private val ActiveCardShape = RoundedCornerShape(24.dp)
 private val ActiveSetInputShape = RoundedCornerShape(12.dp)
 private val ActiveDialogShape = RoundedCornerShape(28.dp)
 
-private val FinishBtnGradient = Brush.linearGradient(
-    colors = listOf(Color(0xFFFF9338), CoralPrimary, CoralDark),
-)
+private val FinishBtnGradient: Brush
+    get() = Brush.linearGradient(
+        colors = listOf(SolarOrangeLight, CoralPrimary, CoralDark),
+    )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -142,7 +153,29 @@ fun ActiveWorkoutScreen(
     onDiscard: () -> Unit,
     onMinimize: () -> Unit,
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    var pendingRestSeconds by remember { mutableStateOf<Int?>(null) }
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {
+        pendingRestSeconds?.let { sec ->
+            onStartRest(sec)
+            pendingRestSeconds = null
+        }
+    }
+
+    fun triggerRestTimer(sec: Int) {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingRestSeconds = sec
+            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            onStartRest(sec)
+        }
+    }
     var showPicker by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var previewExercise by remember { mutableStateOf<Exercise?>(null) }
@@ -262,10 +295,7 @@ fun ActiveWorkoutScreen(
                         progressFraction = progressFraction,
                         restTimerSecondsFlow = restTimerSecondsFlow,
                         restTimerTotalFlow = restTimerTotalFlow,
-                        onStartRest = { sec ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onStartRest(sec)
-                        },
+                        onStartRest = ::triggerRestTimer,
                         onAdjustRest = { delta ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onAdjustRest(delta)
@@ -436,6 +466,8 @@ fun ActiveWorkoutScreen(
         ) {
             ExerciseLibraryScreen(
                 catalogState = catalogState,
+                exerciseLibrary = exerciseLibrary,
+                preferredSex = preferredSex,
                 pickerMode = true,
                 onSelectExercise = { ex ->
                     onAddExercise(ex)
@@ -674,7 +706,7 @@ private fun LiveSessionHudCard(
                             fontSize = 10.sp,
                             letterSpacing = 1.2.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFFB27A),
+                            color = SolarAccentTint,
                         )
                     }
 
@@ -788,7 +820,7 @@ private fun HudRestTimerSection(
                             SolarIcon(
                                 icon = SolarIcons.Stopwatch,
                                 contentDescription = null,
-                                tint = Color(0xFFFFB27A),
+                                tint = SolarAccentTint,
                                 size = 16.dp,
                             )
                             Text(
@@ -851,7 +883,7 @@ private fun HudRestTimerSection(
                     SolarIcon(
                         icon = SolarIcons.Stopwatch,
                         contentDescription = null,
-                        tint = Color(0xFFFFB27A),
+                        tint = SolarAccentTint,
                         size = 15.dp,
                     )
                     Text(
@@ -896,6 +928,7 @@ private fun DarkHudActionChip(label: String, onClick: () -> Unit) {
         shape = ActivePillShape,
         color = Color.White.copy(alpha = 0.14f),
         border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f)),
+        modifier = Modifier.pressScale(0.92f),
     ) {
         Text(
             text = label,
@@ -920,8 +953,14 @@ private fun ActiveExerciseCard(
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
-    // Expand only the first exercise by default so Frame-0 navigation stays locked 120fps
-    var expanded by remember { mutableStateOf(index == 1) }
+    // Defer expanding card #1 until after the 260ms page-slide completes so Frame-0 has 0 BasicTextFields
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (index == 1) {
+            delay(270L)
+            expanded = true
+        }
+    }
 
     val doneCount = block.sets.count { it.completed }
     val allDone = block.sets.isNotEmpty() && doneCount == block.sets.size
@@ -949,11 +988,13 @@ private fun ActiveExerciseCard(
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            // Card Header (tappable to collapse/expand!)
+            // Card Header (tappable to collapse/expand — rounded clip so hover/ripple never bleeds square!)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { expanded = !expanded }
+                    .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -1228,6 +1269,7 @@ private fun ActiveExerciseCard(
                                     onClick = { onRemoveSet(block.sets.lastIndex) },
                                     shape = ActivePillShape,
                                     color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.pressScale(0.95f),
                                 ) {
                                     Text(
                                         text = "Bớt set",
