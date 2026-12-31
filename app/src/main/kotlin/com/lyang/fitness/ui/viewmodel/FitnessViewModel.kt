@@ -32,12 +32,19 @@ import com.lyang.fitness.data.model.NutritionGoals
 import com.lyang.fitness.data.model.Routine
 import com.lyang.fitness.data.model.WorkoutSession
 import com.lyang.fitness.data.model.WorkoutSet
+import com.lyang.fitness.data.coach.CoachChatMessage
+import com.lyang.fitness.data.coach.CoachReplyOutcome
+import com.lyang.fitness.data.coach.GeminiCoachClient
 import com.lyang.fitness.data.nutrition.FoodAnalysisOutcome
 import com.lyang.fitness.data.nutrition.GeminiFoodAnalyzer
 import com.lyang.fitness.data.nutrition.GeminiModelInfo
 import com.lyang.fitness.data.nutrition.ModelListOutcome
 import com.lyang.fitness.data.nutrition.NutritionPreferences
 import com.lyang.fitness.data.repository.CatalogState
+import com.lyang.fitness.data.workout.RestTimerNotifier
+import com.lyang.fitness.data.workout.WorkoutLiveService
+import com.lyang.fitness.ui.theme.AppThemeState
+import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,6 +113,12 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
 
     private val _foodAnalysisState = MutableStateFlow<FoodAnalysisUiState>(FoodAnalysisUiState.Idle)
     val foodAnalysisState: StateFlow<FoodAnalysisUiState> = _foodAnalysisState.asStateFlow()
+
+    private val _coachMessages = MutableStateFlow<List<CoachChatMessage>>(emptyList())
+    val coachMessages: StateFlow<List<CoachChatMessage>> = _coachMessages.asStateFlow()
+
+    private val _coachSending = MutableStateFlow(false)
+    val coachSending: StateFlow<Boolean> = _coachSending.asStateFlow()
 
     private val dateKeyFormatter: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 
@@ -259,6 +272,7 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
             exercises = emptyList(),
         )
         startStopwatch(now)
+        refreshLiveWorkoutPill()
     }
 
     fun startWorkoutFromRoutine(routine: Routine) {
@@ -287,14 +301,18 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
             exercises = initialBlocks,
         )
         startStopwatch(now)
+        refreshLiveWorkoutPill()
 
-        // Pre-fill previous weights/reps asynchronously off the UI thread
+        // Pre-fill previous weights/reps asynchronously off the UI thread (after 260ms slide finishes)
         val exerciseIds = routine.exercises.map { it.exerciseId }.distinct()
         if (exerciseIds.isNotEmpty()) {
             viewModelScope.launch {
                 val historyByEx = withContext(Dispatchers.IO) {
                     exerciseIds.associateWith { id -> fitnessRepo.getLastSetsForExercise(id) }
                 }
+                if (historyByEx.values.all { it.isEmpty() }) return@launch
+                val elapsed = System.currentTimeMillis() - now
+                if (elapsed < 300L) delay(300L - elapsed)
                 _activeWorkout.update { state ->
                     if (state == null || state.startedAt != now) return@update state
                     val enriched = state.exercises.map { block ->
@@ -378,7 +396,11 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
             }
             state.copy(exercises = updatedExercises)
         }
-        triggerRest?.let { startRestTimer(it) }
+        if (triggerRest != null) {
+            startRestTimer(triggerRest!!)
+        } else if (completed != null) {
+            refreshLiveWorkoutPill()
+        }
     }
 
     fun addSetToActiveExercise(exerciseIndex: Int) {
@@ -456,6 +478,33 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
         _activeWorkout.value = null
         _elapsedSeconds.value = 0L
         _restTimerSeconds.value = 0
+        restEndTimeMs = 0L
+        WorkoutLiveService.stop(app)
+    }
+
+    private var restEndTimeMs: Long = 0L
+
+    private fun refreshLiveWorkoutPill() {
+        val state = _activeWorkout.value
+        if (state == null) {
+            WorkoutLiveService.stop(app)
+            return
+        }
+        val accentArgb = AppThemeState.palette.primary.toArgb()
+        val totalSets = state.exercises.sumOf { it.sets.size }
+        val currentEx = state.exercises.firstOrNull { block -> block.sets.any { !it.completed } }?.exerciseName
+            ?: state.exercises.firstOrNull()?.exerciseName
+        WorkoutLiveService.update(
+            context = app,
+            workoutTitle = state.title,
+            startedAtMs = state.startedAt,
+            completedSets = state.completedSetsCount,
+            totalSets = totalSets,
+            currentExercise = currentEx,
+            restEndTimeMs = restEndTimeMs,
+            restTotalSeconds = _restTimerTotal.value,
+            accentArgb = accentArgb,
+        )
     }
 
     fun startRestTimer(seconds: Int) {
@@ -463,27 +512,41 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
         restTimerJob?.cancel()
         _restTimerTotal.value = clamped
         _restTimerSeconds.value = clamped
+        restEndTimeMs = System.currentTimeMillis() + clamped * 1000L
+        refreshLiveWorkoutPill()
         restTimerJob = viewModelScope.launch {
-            while (_restTimerSeconds.value > 0) {
-                delay(1000L)
-                _restTimerSeconds.update { (it - 1).coerceAtLeast(0) }
+            while (true) {
+                val rem = ((restEndTimeMs - System.currentTimeMillis() + 999L) / 1000L).toInt().coerceAtLeast(0)
+                _restTimerSeconds.value = rem
+                if (rem <= 0) break
+                delay(500L)
             }
+            restEndTimeMs = 0L
         }
     }
 
     fun adjustRestTimer(deltaSeconds: Int) {
-        val next = (_restTimerSeconds.value + deltaSeconds).coerceIn(0, 600)
+        val currentRem = if (restEndTimeMs > 0L) {
+            ((restEndTimeMs - System.currentTimeMillis() + 999L) / 1000L).toInt().coerceAtLeast(0)
+        } else {
+            _restTimerSeconds.value
+        }
+        val next = (currentRem + deltaSeconds).coerceIn(0, 600)
         if (next == 0) {
             stopRestTimer()
         } else {
             _restTimerSeconds.value = next
             if (next > _restTimerTotal.value) _restTimerTotal.value = next
+            restEndTimeMs = System.currentTimeMillis() + next * 1000L
+            refreshLiveWorkoutPill()
         }
     }
 
     fun stopRestTimer() {
         restTimerJob?.cancel()
         _restTimerSeconds.value = 0
+        restEndTimeMs = 0L
+        refreshLiveWorkoutPill()
     }
 
     fun deleteWorkoutSession(sessionId: Long) {
@@ -781,6 +844,89 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
             }
             file.absolutePath
         }.getOrNull()
+    }
+
+    // -----------------------------------------------------------------------
+    // Lyang AI Coach Chatbot
+    // -----------------------------------------------------------------------
+
+    fun sendCoachMessage(rawText: String, imageUri: Uri? = null) {
+        val trimmed = rawText.trim()
+        if ((trimmed.isEmpty() && imageUri == null) || _coachSending.value) return
+
+        val finalText = trimmed.ifEmpty {
+            "Hãy xem ảnh này và tư vấn giúp mình (máy tập / tư thế / bài tập hoặc dinh dưỡng)."
+        }
+
+        _coachSending.value = true
+
+        viewModelScope.launch {
+            val bitmap = if (imageUri != null) {
+                withContext(Dispatchers.IO) { decodeScaledBitmap(imageUri, 1024) }
+            } else {
+                null
+            }
+            val userMsg = CoachChatMessage(
+                isUser = true,
+                text = finalText,
+                imageBitmap = bitmap,
+            )
+            val updatedHistory = _coachMessages.value + userMsg
+            _coachMessages.value = updatedHistory
+
+            val effectiveKey = _geminiApiKey.value.trim().ifEmpty { BuildConfig.DEFAULT_GEMINI_API_KEY.trim() }
+            val allExercises = (catalogState.value as? CatalogState.Ready)?.exercises.orEmpty()
+            val latestBody = bodyMetrics.value.firstOrNull()
+            val goals = _nutritionGoals.value
+            val recentCount = sessions.value.count {
+                it.startedAt >= System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L
+            }
+            val contextSummary = buildString {
+                append("Mục tiêu dinh dưỡng: ${goals.calories} kcal (P ${goals.proteinG}g / C ${goals.carbG}g / F ${goals.fatG}g). ")
+                if (latestBody != null) {
+                    append("Cân nặng gần nhất: ${formatCleanNumber(latestBody.weightKg)} kg")
+                    latestBody.heightCm?.let { append(", cao ${formatCleanNumber(it)} cm") }
+                    append(". ")
+                }
+                append("Số buổi tập trong 7 ngày qua: $recentCount buổi. ")
+                append("Thư viện app có ${allExercises.size} bài tập 3D.")
+            }
+
+            when (
+                val outcome = GeminiCoachClient.sendChat(
+                    apiKey = effectiveKey,
+                    modelName = _geminiModel.value,
+                    history = updatedHistory,
+                    userContextSummary = contextSummary,
+                    allExercises = allExercises,
+                )
+            ) {
+                is CoachReplyOutcome.Success -> {
+                    _coachMessages.update {
+                        it + CoachChatMessage(
+                            isUser = false,
+                            text = outcome.text,
+                            generatedPlan = outcome.plan,
+                        )
+                    }
+                }
+
+                is CoachReplyOutcome.Error -> {
+                    _coachMessages.update {
+                        it + CoachChatMessage(
+                            isUser = false,
+                            text = outcome.message,
+                            isError = true,
+                        )
+                    }
+                }
+            }
+            _coachSending.value = false
+        }
+    }
+
+    fun clearCoachChat() {
+        _coachMessages.value = emptyList()
     }
 
     private fun startStopwatch(startedAt: Long) {

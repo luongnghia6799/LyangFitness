@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -88,8 +89,12 @@ import com.lyang.fitness.data.model.Routine
 import com.lyang.fitness.data.model.WorkoutSession
 import com.lyang.fitness.data.repository.CatalogState
 import com.lyang.fitness.data.repository.ExerciseCatalogRepository
+import com.lyang.fitness.data.workout.ProTrainingPlansRepository
 import com.lyang.fitness.ui.components.BackdropStyle
+import com.lyang.fitness.ui.components.ProPlansEntryCard
+import com.lyang.fitness.ui.components.ProTrainingPlansSheet
 import com.lyang.fitness.ui.components.TransparentScreenBackdrop
+import com.lyang.fitness.ui.components.proPlanBackgroundRes
 import com.lyang.fitness.ui.components.pressScale
 import com.lyang.fitness.ui.icons.SolarDuotoneVector
 import com.lyang.fitness.ui.icons.SolarIcon
@@ -97,6 +102,7 @@ import com.lyang.fitness.ui.icons.SolarIcons
 import com.lyang.fitness.ui.theme.CoralDark
 import com.lyang.fitness.ui.theme.CoralPrimary
 import com.lyang.fitness.ui.theme.InkBlack
+import com.lyang.fitness.ui.theme.SolarAccentTint
 import com.lyang.fitness.ui.theme.SolarOrangeLight
 import com.lyang.fitness.ui.theme.SolarOrangeSoft
 import kotlinx.coroutines.flow.StateFlow
@@ -117,27 +123,32 @@ private val CardShape22 = RoundedCornerShape(22.dp)
 private val TileShape16 = RoundedCornerShape(16.dp)
 private val DialogShape24 = RoundedCornerShape(24.dp)
 
-private val AvatarGradient = Brush.linearGradient(
-    colors = listOf(SolarOrangeLight, CoralPrimary),
-)
-private val TodayFlameGradient = Brush.verticalGradient(
-    colors = listOf(SolarOrangeLight, CoralPrimary),
-)
-private val OrbGradient = Brush.radialGradient(
-    colors = listOf(Color(0xFFFFB26B), CoralPrimary, CoralDark),
-)
-private val TileBgPalette = listOf(
-    Color(0xFFFFEFE3),
-    Color(0xFFEAF2FF),
-    Color(0xFFE9F8F1),
-    Color(0xFFF3ECFF),
-)
-private val TileTintPalette = listOf(
-    CoralPrimary,
-    Color(0xFF2563EB),
-    Color(0xFF059669),
-    Color(0xFF7C3AED),
-)
+private val AvatarGradient: Brush
+    get() = Brush.linearGradient(
+        colors = listOf(SolarOrangeLight, CoralPrimary),
+    )
+private val TodayFlameGradient: Brush
+    get() = Brush.verticalGradient(
+        colors = listOf(SolarOrangeLight, CoralPrimary),
+    )
+private val OrbGradient: Brush
+    get() = Brush.radialGradient(
+        colors = listOf(SolarOrangeLight, CoralPrimary, CoralDark),
+    )
+private val TileBgPalette: List<Color>
+    get() = listOf(
+        SolarOrangeSoft,
+        Color(0xFFEAF2FF),
+        Color(0xFFE9F8F1),
+        Color(0xFFF3ECFF),
+    )
+private val TileTintPalette: List<Color>
+    get() = listOf(
+        CoralPrimary,
+        Color(0xFF2563EB),
+        Color(0xFF059669),
+        Color(0xFF7C3AED),
+    )
 
 @Immutable
 private data class WeekDayStatus(
@@ -164,6 +175,65 @@ private data class ExerciseTileUi(
     val badge: String,
 )
 
+private sealed interface RoutineListEntry {
+    val key: String
+    data class Single(val routine: Routine) : RoutineListEntry {
+        override val key: String = "single_${routine.id}"
+    }
+    data class PlanGroup(
+        val planTitle: String,
+        val routines: List<Routine>,
+    ) : RoutineListEntry {
+        override val key: String = "plan_$planTitle"
+    }
+}
+
+private fun groupRoutinesForDisplay(routines: List<Routine>): List<RoutineListEntry> {
+    val knownPlanTitles = ProTrainingPlansRepository.plans.map { it.title }.toSet()
+    val prefixCounts = routines
+        .mapNotNull { it.description.substringBefore(" • ", missingDelimiterValue = "").trim().ifEmpty { null } }
+        .groupingBy { it }
+        .eachCount()
+
+    fun extractPlanTitle(r: Routine): String? {
+        val prefix = r.description.substringBefore(" • ", missingDelimiterValue = "").trim()
+        return if (prefix.isNotEmpty() && (prefix in knownPlanTitles || (prefixCounts[prefix] ?: 0) >= 2)) {
+            prefix
+        } else {
+            null
+        }
+    }
+
+    val groupedByPlan = LinkedHashMap<String, MutableList<Routine>>()
+    val order = mutableListOf<Any>() // String (planTitle) or Routine
+
+    for (r in routines) {
+        val planTitle = extractPlanTitle(r)
+        if (planTitle != null) {
+            val list = groupedByPlan[planTitle]
+            if (list == null) {
+                groupedByPlan[planTitle] = mutableListOf(r)
+                order.add(planTitle)
+            } else {
+                list.add(r)
+            }
+        } else {
+            order.add(r)
+        }
+    }
+
+    return order.map { item ->
+        when (item) {
+            is String -> {
+                val list = groupedByPlan[item]!!
+                RoutineListEntry.PlanGroup(planTitle = item, routines = list)
+            }
+            is Routine -> RoutineListEntry.Single(item)
+            else -> error("Unexpected entry")
+        }
+    }
+}
+
 @Composable
 fun WorkoutScreen(
     routines: List<Routine>,
@@ -182,6 +252,7 @@ fun WorkoutScreen(
     onResumeActive: () -> Unit,
     onStartRoutine: (Routine) -> Unit,
     onCreateRoutine: () -> Unit,
+    onSaveRoutine: (Routine) -> Unit = {},
     onEditRoutine: (Routine) -> Unit,
     onDeleteRoutine: (Long) -> Unit,
     onOpenLibrary: () -> Unit,
@@ -191,10 +262,14 @@ fun WorkoutScreen(
     todayCalories: Int = 0,
     calorieGoal: Int = 2000,
     onOpenNutrition: () -> Unit = {},
+    onOpenAiCoach: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     var pendingDelete by remember { mutableStateOf<Routine?>(null) }
+    var pendingDeletePlan by remember { mutableStateOf<RoutineListEntry.PlanGroup?>(null) }
     var showWeeklySummary by remember { mutableStateOf(false) }
     var showAvatarSheet by remember { mutableStateOf(false) }
+    var showProPlansSheet by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -206,6 +281,7 @@ fun WorkoutScreen(
     }
 
     val snapshot = remember(sessions) { computeDashboardSnapshot(sessions) }
+    val routineEntries = remember(routines) { groupRoutinesForDisplay(routines) }
     val latestMetric = bodyMetrics.firstOrNull()
     val featuredRoutine = routines.firstOrNull()
     val lastSession = sessions.firstOrNull()
@@ -238,6 +314,7 @@ fun WorkoutScreen(
                 streakDays = snapshot.streakDays,
                 onAvatarClick = { showAvatarSheet = true },
                 onBellClick = { showWeeklySummary = true },
+                onSettingsClick = onOpenSettings,
             )
         }
 
@@ -310,6 +387,11 @@ fun WorkoutScreen(
             )
         }
 
+        // 6b. Pro Training Plans Entry Card
+        item(key = "pro_plans_entry", contentType = "pro_plans") {
+            ProPlansEntryCard(onClick = { showProPlansSheet = true })
+        }
+
         // 7. Routines Section Header
         item(key = "routines_header", contentType = "section_header") {
             Row(
@@ -325,7 +407,7 @@ fun WorkoutScreen(
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
                             append("của bạn")
                         }
-                        if (routines.isNotEmpty()) {
+                        if (routineEntries.isNotEmpty()) {
                             withStyle(
                                 SpanStyle(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -333,7 +415,7 @@ fun WorkoutScreen(
                                     fontSize = 15.sp,
                                 )
                             ) {
-                                append(" (${routines.size})")
+                                append(" (${routineEntries.size})")
                             }
                         }
                     },
@@ -368,7 +450,7 @@ fun WorkoutScreen(
             }
         }
 
-        if (routines.isEmpty()) {
+        if (routineEntries.isEmpty()) {
             item(key = "empty_routines", contentType = "empty_routines") {
                 EmptyRoutinesCard(
                     onCreateRoutine = onCreateRoutine,
@@ -377,27 +459,83 @@ fun WorkoutScreen(
             }
         } else {
             items(
-                items = routines,
-                key = { it.id },
-                contentType = { "routine_card" },
-            ) { routine ->
-                val avgMinutes = remember(sessions, routine.id) {
-                    val matched = sessions.filter { it.routineId == routine.id }
-                    if (matched.isEmpty()) null
-                    else (matched.map { it.durationSeconds }.average() / 60.0).toInt().coerceAtLeast(1)
+                items = routineEntries,
+                key = { it.key },
+                contentType = { if (it is RoutineListEntry.PlanGroup) "plan_group_card" else "routine_card" },
+            ) { entry ->
+                when (entry) {
+                    is RoutineListEntry.PlanGroup -> {
+                        GroupedPlanRoutineCard(
+                            planTitle = entry.planTitle,
+                            routines = entry.routines,
+                            onStartDay = onStartRoutine,
+                            onEditDay = onEditRoutine,
+                            onDeletePlan = { pendingDeletePlan = entry },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+
+                    is RoutineListEntry.Single -> {
+                        val routine = entry.routine
+                        val avgMinutes = remember(sessions, routine.id) {
+                            val matched = sessions.filter { it.routineId == routine.id }
+                            if (matched.isEmpty()) null
+                            else (matched.map { it.durationSeconds }.average() / 60.0).toInt().coerceAtLeast(1)
+                        }
+                        StyledRoutineCard(
+                            routine = routine,
+                            avgMinutes = avgMinutes,
+                            findExercise = findExercise,
+                            onStart = { onStartRoutine(routine) },
+                            onEdit = { onEditRoutine(routine) },
+                            onDelete = { pendingDelete = routine },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
                 }
-                StyledRoutineCard(
-                    routine = routine,
-                    avgMinutes = avgMinutes,
-                    findExercise = findExercise,
-                    onStart = { onStartRoutine(routine) },
-                    onEdit = { onEditRoutine(routine) },
-                    onDelete = { pendingDelete = routine },
-                    modifier = Modifier.animateItem(),
-                )
             }
         }
     }
+    }
+
+    if (showProPlansSheet) {
+        val allExercises = (catalogState as? CatalogState.Ready)?.exercises.orEmpty()
+        ProTrainingPlansSheet(
+            allExercises = allExercises,
+            onStartDay = { routine ->
+                showProPlansSheet = false
+                onStartRoutine(routine)
+            },
+            onSavePlanRoutines = { planRoutines ->
+                planRoutines.forEach(onSaveRoutine)
+                showProPlansSheet = false
+            },
+            onDismiss = { showProPlansSheet = false },
+        )
+    }
+
+    pendingDeletePlan?.let { group ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletePlan = null },
+            title = { Text("Xoá giáo án?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Xoá toàn bộ giáo án \"${group.planTitle}\" (${group.routines.size} buổi) khỏi danh sách lịch tập?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        group.routines.forEach { onDeleteRoutine(it.id) }
+                        pendingDeletePlan = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("Xoá tất cả", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeletePlan = null }) { Text("Huỷ") }
+            },
+        )
     }
 
     if (showAvatarSheet) {
@@ -1029,6 +1167,7 @@ private fun DashboardHeader(
     streakDays: Int,
     onAvatarClick: () -> Unit,
     onBellClick: () -> Unit,
+    onSettingsClick: () -> Unit,
 ) {
     val greeting = remember {
         val hour = LocalTime.now().hour
@@ -1117,28 +1256,51 @@ private fun DashboardHeader(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .clickable(onClick = onBellClick),
-            contentAlignment = Alignment.Center,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SolarIcon(
-                icon = SolarIcons.Bell,
-                contentDescription = "Tổng kết tuần",
-                tint = MaterialTheme.colorScheme.onSurface,
-                size = 22.dp,
-            )
-            if (hasActivityToday) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 10.dp, end = 10.dp)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(CoralPrimary)
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .pressScale(0.92f)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable(onClick = onBellClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                SolarIcon(
+                    icon = SolarIcons.Bell,
+                    contentDescription = "Tổng kết tuần",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    size = 21.dp,
+                )
+                if (hasActivityToday) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 9.dp, end = 9.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(CoralPrimary),
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .pressScale(0.92f)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable(onClick = onSettingsClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Cài đặt",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -1342,14 +1504,14 @@ private fun HeroCoachCard(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Subtle left-side readability scrim (cached on GPU)
+        // Clean left-side readability scrim (cached on GPU)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithCache {
                     val scrim = Brush.horizontalGradient(
-                        0.0f to Color(0x990B101A),
-                        0.52f to Color(0x330B101A),
+                        0.0f to Color(0xCC0B101A),
+                        0.58f to Color(0x550B101A),
                         1.0f to Color.Transparent,
                     )
                     onDrawBehind { drawRect(brush = scrim) }
@@ -1410,60 +1572,54 @@ private fun HeroCoachCard(
 
             Text(
                 text = if (featuredRoutine != null) {
-                    buildAnnotatedString {
-                        append("Buổi tập ")
-                        withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold)) {
-                            append(featuredRoutine.name)
-                        }
-                        append("\ncủa bạn đã ")
-                        withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold)) {
-                            append("sẵn sàng")
-                        }
-                    }
+                    featuredRoutine.name
                 } else {
-                    buildAnnotatedString {
-                        append("Thiết lập ")
-                        withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold)) {
-                            append("lịch tập riêng")
-                        }
-                        append("\ncho mục tiêu ")
-                        withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold)) {
-                            append("của bạn")
-                        }
-                    }
+                    "Thiết lập lịch tập riêng cho bạn"
                 },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
-                fontSize = 20.sp,
                 lineHeight = 26.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(0.68f),
             )
 
             val haptic = LocalHapticFeedback.current
-            Button(
+            Surface(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onPrimaryAction()
                 },
                 shape = PillShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = CoralPrimary,
-                    contentColor = Color.White,
-                ),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                color = CoralPrimary.copy(alpha = 0.94f),
+                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f)),
                 modifier = Modifier
                     .height(40.dp)
                     .pressScale(0.94f),
             ) {
-                Text(
-                    text = if (featuredRoutine != null) {
-                        "Tập ngay (${featuredRoutine.exercises.size} bài)"
-                    } else {
-                        "Tạo lịch tập đầu tiên"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SolarIcon(
+                        icon = SolarIcons.PlayCircle,
+                        contentDescription = null,
+                        tint = Color.White,
+                        size = 16.dp,
+                    )
+                    Text(
+                        text = if (featuredRoutine != null) {
+                            "Tập ngay • ${featuredRoutine.exercises.size} bài"
+                        } else {
+                            "Tạo lịch tập đầu tiên"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
             }
         }
     }
@@ -1684,16 +1840,242 @@ private fun OngoingWorkoutCard(
         }
     }
 
+    if (activeWorkout != null) {
+        // LIVE SESSION HERO CARD — Dark Solar Studio HUD style
+        val totalSets = remember(activeWorkout.exercises) {
+            activeWorkout.exercises.sumOf { it.sets.size }
+        }
+        val completedSets = activeWorkout.completedSetsCount
+        val progress = if (totalSets > 0) (completedSets.toFloat() / totalSets.toFloat()).coerceIn(0f, 1f) else 0f
+        val volumeText = remember(activeWorkout.totalVolume) {
+            NumberFormat.getIntegerInstance(Locale.US).format(activeWorkout.totalVolume.toLong())
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pressScale(0.985f)
+                .clip(CardShape26)
+                .drawWithCache {
+                    val bg = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF0E131F),
+                            Color(0xFF182236),
+                            Color(0xFF22304A),
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+                    val glow = Brush.radialGradient(
+                        colors = listOf(CoralPrimary.copy(alpha = 0.34f), Color.Transparent),
+                        center = Offset(size.width * 0.9f, size.height * 0.16f),
+                        radius = size.width * 0.6f,
+                    )
+                    onDrawBehind {
+                        drawRect(brush = bg)
+                        drawRect(brush = glow)
+                    }
+                }
+                .clickable(onClick = onActionClick)
+                .padding(18.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Top Row: Live badge + Workout Title + Flat Coral Continue Pill
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(CoralPrimary),
+                            )
+                            Text(
+                                text = "ĐANG TẬP LIVE",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.1.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SolarAccentTint,
+                            )
+                        }
+                        Text(
+                            text = activeWorkout.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Spacer(Modifier.width(10.dp))
+
+                    Surface(
+                        onClick = onActionClick,
+                        shape = PillShape,
+                        color = CoralPrimary.copy(alpha = 0.92f),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f)),
+                        modifier = Modifier.pressScale(0.93f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            SolarIcon(
+                                icon = SolarIcons.PlayCircle,
+                                contentDescription = null,
+                                tint = Color.White,
+                                size = 15.dp,
+                            )
+                            Text(
+                                text = "Tiếp tục",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+
+                // Middle Row: Digital Timer + Live Set & Volume Stats
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    LiveElapsedMetricText(elapsedSecondsFlow = elapsedSecondsFlow)
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = if (totalSets > 0) "$completedSets/$totalSets" else "$completedSets",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "SET",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                letterSpacing = 0.8.sp,
+                                color = Color.White.copy(alpha = 0.6f),
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = volumeText,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "KG TẠ",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                letterSpacing = 0.8.sp,
+                                color = Color.White.copy(alpha = 0.6f),
+                            )
+                        }
+                    }
+                }
+
+                // Sleek Completion Progress Bar
+                if (totalSets > 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(PillShape)
+                            .background(Color.White.copy(alpha = 0.14f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progress)
+                                .height(5.dp)
+                                .clip(PillShape)
+                                .background(
+                                    Brush.horizontalGradient(listOf(SolarOrangeLight, CoralPrimary))
+                                ),
+                        )
+                    }
+                }
+
+                // Bottom Quick Exercise Progress Chips (2x2 clean horizontal pills)
+                if (previewExercises.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        previewExercises.chunked(2).forEach { rowTiles ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                rowTiles.forEach { tile ->
+                                    Surface(
+                                        onClick = { onExerciseClick(tile.id) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color.White.copy(alpha = 0.08f),
+                                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.12f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .pressScale(0.96f),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = tile.name,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White.copy(alpha = 0.92f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = tile.badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = SolarAccentTint,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (rowTiles.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // IDLE / NEXT UP WORKOUT CARD — Clean Flat Modern Card
     val sectionLabel = when {
-        activeWorkout != null -> "Đang tập luyện"
         fallbackRoutine != null -> "Buổi tập kế tiếp"
         lastSession != null -> "Buổi tập gần nhất"
         else -> "Tập tự do nhanh"
     }
 
-    val subBadgeText = remember(activeWorkout, fallbackRoutine, lastSession) {
+    val subBadgeText = remember(fallbackRoutine, lastSession) {
         when {
-            activeWorkout != null -> "${activeWorkout.completedSetsCount} set xong"
             fallbackRoutine != null -> "${fallbackRoutine.exercises.size} bài • ${fallbackRoutine.exercises.sumOf { it.targetSets }} set"
             lastSession != null -> "${(lastSession.durationSeconds / 60).coerceAtLeast(1)} phút • ${lastSession.sets.size} set"
             else -> null
@@ -1703,7 +2085,7 @@ private fun OngoingWorkoutCard(
     Surface(
         shape = CardShape26,
         color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -1711,7 +2093,6 @@ private fun OngoingWorkoutCard(
                 .fillMaxWidth()
                 .padding(18.dp),
         ) {
-            // Top bar: icon pill + section label + crisp CTA pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1725,15 +2106,15 @@ private fun OngoingWorkoutCard(
                     Box(
                         modifier = Modifier
                             .size(30.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (activeWorkout != null) SolarOrangeSoft else MaterialTheme.colorScheme.surface),
+                            .clip(CircleShape)
+                            .background(SolarOrangeSoft),
                         contentAlignment = Alignment.Center,
                     ) {
                         SolarIcon(
-                            icon = if (activeWorkout != null) SolarIcons.Stopwatch else SolarIcons.Dumbbell,
+                            icon = SolarIcons.Dumbbell,
                             contentDescription = null,
-                            tint = if (activeWorkout != null) CoralPrimary else MaterialTheme.colorScheme.onSurface,
-                            size = 17.dp,
+                            tint = CoralPrimary,
+                            size = 16.dp,
                         )
                     }
                     Text(
@@ -1751,9 +2132,8 @@ private fun OngoingWorkoutCard(
                 Surface(
                     onClick = onActionClick,
                     shape = PillShape,
-                    color = if (activeWorkout != null) CoralPrimary else MaterialTheme.colorScheme.surface,
-                    border = if (activeWorkout != null) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-                    shadowElevation = if (activeWorkout != null) 2.dp else 1.dp,
+                    color = CoralPrimary.copy(alpha = 0.92f),
+                    modifier = Modifier.pressScale(0.94f),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1763,47 +2143,41 @@ private fun OngoingWorkoutCard(
                         SolarIcon(
                             icon = SolarIcons.PlayCircle,
                             contentDescription = null,
-                            tint = if (activeWorkout != null) Color.White else CoralPrimary,
+                            tint = Color.White,
                             size = 15.dp,
                         )
                         Text(
-                            text = if (activeWorkout != null) "Tiếp tục" else "Bắt đầu",
+                            text = "Bắt đầu",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (activeWorkout != null) Color.White else MaterialTheme.colorScheme.onSurface,
+                            color = Color.White,
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
-            // Headline metric + compact meta pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    if (activeWorkout != null) {
-                        LiveElapsedMetricText(elapsedSecondsFlow = elapsedSecondsFlow)
-                    } else {
-                        val headline = when {
-                            fallbackRoutine != null -> fallbackRoutine.name
-                            lastSession != null -> lastSession.title
-                            else -> "Buổi tập tự do"
-                        }
-                        Text(
-                            text = headline,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            letterSpacing = (-0.4).sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                val headline = when {
+                    fallbackRoutine != null -> fallbackRoutine.name
+                    lastSession != null -> lastSession.title
+                    else -> "Buổi tập tự do"
                 }
+                Text(
+                    text = headline,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    letterSpacing = (-0.4).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
 
                 if (subBadgeText != null) {
                     Spacer(Modifier.width(8.dp))
@@ -1816,7 +2190,7 @@ private fun OngoingWorkoutCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
                 }
@@ -1833,71 +2207,53 @@ private fun OngoingWorkoutCard(
             )
 
             if (previewExercises.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    previewExercises.forEachIndexed { index, tile ->
-                        val tileTint = TileTintPalette[index % TileTintPalette.size]
-                        Surface(
-                            onClick = { onExerciseClick(tile.id) },
-                            shape = TileShape16,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .aspectRatio(0.92f),
+                Spacer(Modifier.height(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    previewExercises.chunked(2).forEachIndexed { rowIdx, rowTiles ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(TileShape16),
-                            ) {
-                                // Engraved subtle Solar Dumbbell icon in bottom-right corner
-                                SolarIcon(
-                                    icon = SolarIcons.Dumbbell,
-                                    contentDescription = null,
-                                    tint = tileTint.copy(alpha = 0.13f),
-                                    secondaryTint = tileTint.copy(alpha = 0.06f),
-                                    size = 42.dp,
+                            rowTiles.forEachIndexed { colIdx, tile ->
+                                val tileTint = TileTintPalette[(rowIdx * 2 + colIdx) % TileTintPalette.size]
+                                Surface(
+                                    onClick = { onExerciseClick(tile.id) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                                     modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .offset(x = 8.dp, y = 8.dp)
-                                        .graphicsLayer { rotationZ = -16f },
-                                )
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(9.dp),
-                                    verticalArrangement = Arrangement.SpaceBetween,
+                                        .weight(1f)
+                                        .pressScale(0.96f),
                                 ) {
-                                    Text(
-                                        text = tile.badge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = tileTint,
-                                        maxLines = 1,
-                                    )
-
-                                    Text(
-                                        text = tile.name,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.5.sp,
-                                        lineHeight = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = tile.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = tile.badge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = tileTint,
+                                        )
+                                    }
                                 }
                             }
+                            if (rowTiles.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
-                    }
-                    repeat((4 - previewExercises.size).coerceAtLeast(0)) {
-                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -1908,15 +2264,221 @@ private fun OngoingWorkoutCard(
 @Composable
 private fun LiveElapsedMetricText(elapsedSecondsFlow: StateFlow<Long>) {
     val elapsedSeconds by elapsedSecondsFlow.collectAsStateWithLifecycle()
-    val mins = elapsedSeconds / 60
+    val hours = elapsedSeconds / 3600
+    val mins = (elapsedSeconds % 3600) / 60
     val secs = elapsedSeconds % 60
+    val formatted = if (hours > 0) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs)
+    } else {
+        String.format(Locale.US, "%02d:%02d", mins, secs)
+    }
     Text(
-        text = "${mins}Phút ${secs}Giây",
-        fontSize = 26.sp,
-        fontWeight = FontWeight.ExtraBold,
-        color = CoralPrimary,
-        letterSpacing = (-0.5).sp,
+        text = formatted,
+        fontSize = 32.sp,
+        fontWeight = FontWeight.Black,
+        color = Color.White,
+        letterSpacing = (-1).sp,
     )
+}
+
+@Composable
+private fun GroupedPlanRoutineCard(
+    planTitle: String,
+    routines: List<Routine>,
+    onStartDay: (Routine) -> Unit,
+    onEditDay: (Routine) -> Unit,
+    onDeletePlan: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bgRes = remember(planTitle) { proPlanBackgroundRes(planTitle) }
+
+    Surface(
+        shape = CardShape22,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Plan Group Editorial Banner Header
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(84.dp),
+            ) {
+                Image(
+                    painter = painterResource(id = bgRes),
+                    contentDescription = planTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val scrim = Brush.horizontalGradient(
+                                0.0f to Color(0xEC0B101B),
+                                0.65f to Color(0xB80E1422),
+                                1.0f to Color(0x500E1422),
+                            )
+                            onDrawBehind { drawRect(brush = scrim) }
+                        },
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Surface(
+                            shape = PillShape,
+                            color = CoralPrimary.copy(alpha = 0.28f),
+                        ) {
+                            Text(
+                                text = "GIÁO ÁN • ${routines.size} BUỔI",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.5.sp,
+                                letterSpacing = 0.6.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SolarAccentTint,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                        Text(
+                            text = planTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Surface(
+                        onClick = onDeletePlan,
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.35f),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .pressScale(0.92f),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            SolarIcon(
+                                icon = SolarIcons.Trash,
+                                contentDescription = "Xoá giáo án",
+                                tint = Color.White.copy(alpha = 0.85f),
+                                size = 16.dp,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Nested Sub-Sessions inside this 1 Plan Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                routines.forEach { dayRoutine ->
+                    val daySubLabel = dayRoutine.description
+                        .substringAfter(" • ", missingDelimiterValue = "")
+                        .trim()
+                    val totalSets = dayRoutine.exercises.sumOf { it.targetSets }
+
+                    Surface(
+                        shape = TileShape16,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (daySubLabel.isNotEmpty()) {
+                                    Text(
+                                        text = daySubLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CoralPrimary,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Text(
+                                    text = dayRoutine.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${dayRoutine.exercises.size} bài • $totalSets set",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            Surface(
+                                onClick = { onEditDay(dayRoutine) },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .pressScale(0.92f),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    SolarIcon(
+                                        icon = SolarIcons.Edit,
+                                        contentDescription = "Chỉnh sửa buổi",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        size = 15.dp,
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = { onStartDay(dayRoutine) },
+                                shape = PillShape,
+                                color = CoralPrimary.copy(alpha = 0.92f),
+                                modifier = Modifier.pressScale(0.94f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    SolarIcon(
+                                        icon = SolarIcons.PlayCircle,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        size = 14.dp,
+                                    )
+                                    Text(
+                                        text = "Tập",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -2065,7 +2627,7 @@ private fun StyledRoutineCard(
                     Text(
                         text = if (musclesVi.isNotEmpty()) musclesVi.joinToString(" • ") else routine.description,
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFFFFC194),
+                        color = SolarAccentTint,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

@@ -22,9 +22,12 @@ enum class BackdropStyle {
     DASHBOARD,
     ANATOMY,
     LIBRARY,
+    NUTRITION,
     HISTORY,
     BODY,
     ACTIVE_WORKOUT,
+    AI_COACH,
+    SETTINGS,
 }
 
 /**
@@ -102,6 +105,24 @@ fun TransparentScreenBackdrop(
                             lineTo(w * 0.82f, h * 0.10f)
                             lineTo(w * 0.67f, h * 0.20f)
                         }
+
+                        BackdropStyle.NUTRITION -> {
+                            // Smooth organic nutrition arc
+                            moveTo(w * 0.58f, h * 0.02f)
+                            cubicTo(w * 0.74f, h * 0.10f, w * 0.86f, h * 0.05f, w * 1.05f, h * 0.15f)
+                        }
+
+                        BackdropStyle.AI_COACH -> {
+                            // Subtle neural constellation curve
+                            moveTo(w * 0.42f, h * 0.04f)
+                            cubicTo(w * 0.64f, h * 0.14f, w * 0.78f, h * 0.06f, w * 1.04f, h * 0.16f)
+                        }
+
+                        BackdropStyle.SETTINGS -> {
+                            // Minimal architectural horizon arc
+                            moveTo(-w * 0.04f, h * 0.16f)
+                            cubicTo(w * 0.32f, h * 0.08f, w * 0.68f, h * 0.18f, w * 1.04f, h * 0.10f)
+                        }
                     }
                 }
 
@@ -164,6 +185,24 @@ fun TransparentScreenBackdrop(
                         BackdropStyle.ACTIVE_WORKOUT -> {
                             drawCircle(color = accentSoft, radius = w * 0.32f, center = Offset(w * 0.92f, h * 0.08f))
                             drawPath(path = customPath, color = accentLine, style = strokeBold)
+                        }
+
+                        BackdropStyle.NUTRITION -> {
+                            drawCircle(color = accentSoft, radius = w * 0.34f, center = Offset(w * 0.90f, h * 0.06f))
+                            drawCircle(color = inkLine, radius = w * 0.22f, center = Offset(w * 0.90f, h * 0.06f), style = strokeThin)
+                            drawPath(path = customPath, color = accentLine, style = strokeThin)
+                        }
+
+                        BackdropStyle.AI_COACH -> {
+                            drawCircle(color = accentSoft, radius = w * 0.36f, center = Offset(w * 0.88f, h * 0.09f))
+                            drawCircle(color = accentLine, radius = 6.dp.toPx(), center = Offset(w * 0.72f, h * 0.08f))
+                            drawCircle(color = accentLine, radius = 4.dp.toPx(), center = Offset(w * 0.84f, h * 0.14f))
+                            drawPath(path = customPath, color = inkLine, style = strokeThin)
+                        }
+
+                        BackdropStyle.SETTINGS -> {
+                            drawCircle(color = accentSoft, radius = w * 0.30f, center = Offset(w * 0.94f, h * 0.08f))
+                            drawPath(path = customPath, color = accentLine, style = strokeThin)
                         }
                     }
                 }

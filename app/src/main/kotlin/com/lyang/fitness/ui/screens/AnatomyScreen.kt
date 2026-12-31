@@ -11,14 +11,16 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +30,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,18 +40,24 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Female
 import androidx.compose.material.icons.rounded.FlipCameraAndroid
 import androidx.compose.material.icons.rounded.Male
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,27 +70,32 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.talktofit.exerciseplayer.Exercise
+import app.talktofit.exerciseplayer.ExerciseLibrary
 import app.talktofit.exerciseplayer.ExerciseSex
+import com.lyang.fitness.data.model.Routine
 import com.lyang.fitness.data.model.WorkoutSession
 import com.lyang.fitness.data.repository.CatalogState
 import com.lyang.fitness.data.repository.ExerciseCatalogRepository
+import com.lyang.fitness.data.workout.SmartEquipmentMode
+import com.lyang.fitness.data.workout.SmartWorkoutGenerator
+import kotlinx.coroutines.launch
 import com.lyang.fitness.ui.components.AnatomyMapCache
 import com.lyang.fitness.ui.components.BackdropStyle
 import com.lyang.fitness.ui.components.BodyGender
 import com.lyang.fitness.ui.components.BodySide
+import com.lyang.fitness.ui.components.ExerciseThumbnailRenderer
 import com.lyang.fitness.ui.components.ParsedAnatomyPart
 import com.lyang.fitness.ui.components.TransparentScreenBackdrop
 import com.lyang.fitness.ui.components.pressScale
@@ -90,21 +103,24 @@ import com.lyang.fitness.ui.icons.SolarIcon
 import com.lyang.fitness.ui.icons.SolarIcons
 import com.lyang.fitness.ui.theme.CoralPrimary
 import com.lyang.fitness.ui.theme.EmeraldGood
+import com.lyang.fitness.ui.theme.SolarAccentTint
+import com.lyang.fitness.ui.theme.SolarOrangeLight
 import com.lyang.fitness.ui.theme.SolarOrangeSoft
 import java.text.NumberFormat
 import java.util.Locale
 
 private val AnatomyPillShape = RoundedCornerShape(50)
-private val AnatomyCardShape = RoundedCornerShape(24.dp)
+private val AnatomyStageShape = RoundedCornerShape(28.dp)
+private val AnatomyStripShape = RoundedCornerShape(22.dp)
 private val AnatomyExCardShape = RoundedCornerShape(20.dp)
 
-private val HeatLow = Color(0xFFFFC89B)
-private val HeatMid = Color(0xFFFF8A33)
-private val HeatHigh = Color(0xFFFF5500)
+private val HeatLow: Color get() = CoralPrimary.copy(alpha = 0.42f)
+private val HeatMid: Color get() = SolarOrangeLight
+private val HeatHigh: Color get() = CoralPrimary
 
-private enum class AnatomyMode {
-    EXPLORE,
-    HEATMAP,
+private enum class AnatomyMode(val labelVi: String) {
+    EXPLORE("Khám phá"),
+    HEATMAP("Nhiệt 7 ngày"),
 }
 
 @Immutable
@@ -113,22 +129,30 @@ private data class MuscleWeeklyLoad(
     val volumeKg: Double,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AnatomyScreen(
     catalogState: CatalogState,
     sessions: List<WorkoutSession>,
     preferredSex: ExerciseSex,
+    exerciseLibrary: ExerciseLibrary? = null,
     findExercise: (String) -> Exercise?,
     onChangeSex: (ExerciseSex) -> Unit,
     onSelectExercise: (Exercise) -> Unit,
     onOpenLibrary: () -> Unit,
+    onStartSmartWorkout: (Routine) -> Unit = {},
+    onSaveSmartRoutine: (Routine) -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val isDark = isSystemInDarkTheme()
+
     var mode by remember { mutableStateOf(AnatomyMode.EXPLORE) }
     var side by remember { mutableStateOf(BodySide.FRONT) }
     var selectedSlug by remember { mutableStateOf("chest") }
     var hoveredSlug by remember { mutableStateOf<String?>(null) }
+    var showSmartSheet by remember { mutableStateOf(false) }
+    var smartEquipMode by remember { mutableStateOf(SmartEquipmentMode.FULL_GYM) }
 
     val flipRotation by animateFloatAsState(
         targetValue = if (side == BodySide.BACK) 180f else 0f,
@@ -139,6 +163,13 @@ fun AnatomyScreen(
     val gender = if (preferredSex == ExerciseSex.MALE) BodyGender.MALE else BodyGender.FEMALE
     val anatomyView = remember(gender, side) {
         AnatomyMapCache.getView(context, gender, side)
+    }
+
+    val selectableParts = remember(anatomyView) {
+        anatomyView?.parts
+            ?.filter { it.filter != null }
+            ?.distinctBy { it.slug }
+            .orEmpty()
     }
 
     val allExercises = (catalogState as? CatalogState.Ready)?.exercises.orEmpty()
@@ -200,9 +231,10 @@ fun AnatomyScreen(
         MuscleWeeklyLoad(sets = sets, volumeKg = vol)
     }
 
-    val neutralBodyColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-    val muscleIdleColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
-    val muscleStrokeColor = MaterialTheme.colorScheme.background.copy(alpha = 0.92f)
+    // Crisp studio contrast colors inside the dark framed stage
+    val neutralBodyColor = Color.White.copy(alpha = 0.14f)
+    val muscleIdleColor = Color.White.copy(alpha = 0.26f)
+    val muscleStrokeColor = Color(0xFF131A29)
 
     fun hitTest(pos: Offset, canvasSize: Size): ParsedAnatomyPart? {
         val view = anatomyView ?: return null
@@ -231,11 +263,11 @@ fun AnatomyScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 124.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-        // 1. Ultra-Clean Top Utility Bar (Status pill + Icon-Only Controls — no redundant page title!)
-        item(key = "anatomy_header", contentType = "header") {
+        // 1. Clean Studio Header: Title + Mode Switcher + Gender Toggle
+        item(key = "anatomy_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -243,120 +275,97 @@ fun AnatomyScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Giải phẫu cơ",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = if (mode == AnatomyMode.HEATMAP) {
+                            "Bản đồ nhiệt 7 ngày • $totalWeeklySets set"
+                        } else {
+                            "Chạm trực tiếp lên nhóm cơ để xem bài 3D"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // Gender toggle circle
+                val isFemale = preferredSex == ExerciseSex.FEMALE
                 Surface(
-                    shape = AnatomyPillShape,
-                    color = if (mode == AnatomyMode.HEATMAP) CoralPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(
-                        1.dp,
-                        if (mode == AnatomyMode.HEATMAP) CoralPrimary.copy(alpha = 0.4f)
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-                    ),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onChangeSex(if (isFemale) ExerciseSex.MALE else ExerciseSex.FEMALE)
+                        hoveredSlug = null
+                    },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .pressScale(0.92f),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        SolarIcon(
-                            icon = if (mode == AnatomyMode.HEATMAP) SolarIcons.Fire else SolarIcons.Anatomy,
-                            contentDescription = null,
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isFemale) Icons.Rounded.Female else Icons.Rounded.Male,
+                            contentDescription = "Đổi giới tính",
                             tint = CoralPrimary,
-                            size = 14.dp,
-                        )
-                        Text(
-                            text = if (mode == AnatomyMode.EXPLORE) {
-                                side.labelVi
-                            } else {
-                                "7 ngày • $totalWeeklySets set"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (mode == AnatomyMode.HEATMAP) CoralPrimary else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
+            }
+        }
 
-                // Compact Icon Controls: [Explore | Heatmap] + [Flip] + [Male/Female]
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    // Icon segmented toggle: Explore vs 7-Day Heatmap
+        // 2. Flat Segmented Mode Bar (Khám phá | Nhiệt 7 ngày)
+        item(key = "mode_bar") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clip(AnatomyPillShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                AnatomyMode.entries.forEach { itemMode ->
+                    val selected = mode == itemMode
                     Surface(
+                        onClick = {
+                            if (!selected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                mode = itemMode
+                            }
+                        },
                         shape = AnatomyPillShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                        color = if (selected) CoralPrimary.copy(alpha = 0.92f) else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .pressScale(0.96f),
                     ) {
-                        Row(modifier = Modifier.padding(3.dp)) {
-                            IconToggleSegment(
-                                icon = SolarIcons.Search,
-                                contentDescription = "Khám phá cơ",
-                                selected = mode == AnatomyMode.EXPLORE,
-                                onClick = { mode = AnatomyMode.EXPLORE },
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        ) {
+                            SolarIcon(
+                                icon = if (itemMode == AnatomyMode.EXPLORE) SolarIcons.Anatomy else SolarIcons.Fire,
+                                contentDescription = null,
+                                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                size = 15.dp,
                             )
-                            IconToggleSegment(
-                                icon = SolarIcons.Fire,
-                                contentDescription = "Bản đồ nhiệt 7 ngày",
-                                selected = mode == AnatomyMode.HEATMAP,
-                                onClick = { mode = AnatomyMode.HEATMAP },
-                            )
-                        }
-                    }
-
-                    // Flip Front / Back icon button
-                    val backActive = side == BodySide.BACK
-                    val flipBg by animateColorAsState(
-                        targetValue = if (backActive) SolarOrangeSoft else MaterialTheme.colorScheme.surfaceVariant,
-                        animationSpec = tween(160),
-                        label = "flipBg",
-                    )
-                    Surface(
-                        onClick = {
-                            val nextSide = if (side == BodySide.FRONT) BodySide.BACK else BodySide.FRONT
-                            side = nextSide
-                            hoveredSlug = null
-                            selectedSlug = if (nextSide == BodySide.FRONT) "chest" else "upper-back"
-                        },
-                        shape = CircleShape,
-                        color = flipBg,
-                        border = BorderStroke(
-                            1.dp,
-                            if (backActive) CoralPrimary.copy(alpha = 0.4f)
-                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-                        ),
-                        modifier = Modifier.size(38.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.FlipCameraAndroid,
-                                contentDescription = "Xoay trước / sau",
-                                tint = if (backActive) CoralPrimary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .size(19.dp)
-                                    .graphicsLayer { rotationZ = flipRotation },
-                            )
-                        }
-                    }
-
-                    // Male / Female icon toggle button
-                    val isFemale = preferredSex == ExerciseSex.FEMALE
-                    Surface(
-                        onClick = {
-                            onChangeSex(if (isFemale) ExerciseSex.MALE else ExerciseSex.FEMALE)
-                            hoveredSlug = null
-                        },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-                        modifier = Modifier.size(38.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isFemale) Icons.Rounded.Female else Icons.Rounded.Male,
-                                contentDescription = "Đổi giới tính",
-                                tint = CoralPrimary,
-                                modifier = Modifier.size(20.dp),
+                            Text(
+                                text = itemMode.labelVi,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -364,126 +373,137 @@ fun AnatomyScreen(
             }
         }
 
-        // 2. Centerpiece Frameless Sculpted Anatomical Figure
-        item(key = "anatomy_canvas", contentType = "canvas") {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        // 3. Framed Dark Solar Studio Anatomy Stage
+        item(key = "anatomy_stage") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(368.dp)
+                    .clip(AnatomyStageShape)
+                    .drawWithCache {
+                        val bg = Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFF0E131F),
+                                Color(0xFF172033),
+                                Color(0xFF1F2B42),
+                            ),
+                            start = Offset.Zero,
+                            end = Offset(size.width, size.height),
+                        )
+                        val spotlight = Brush.radialGradient(
+                            colors = listOf(
+                                CoralPrimary.copy(alpha = 0.22f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width / 2f, size.height * 0.45f),
+                            radius = size.height * 0.48f,
+                        )
+                        onDrawBehind {
+                            drawRect(brush = bg)
+                            drawRect(brush = spotlight)
+                        }
+                    }
+                    .border(BorderStroke(0.85.dp, Color.White.copy(alpha = 0.14f)), AnatomyStageShape),
             ) {
+                // Interactive Sculpted Figure centered in stage
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(352.dp)
-                        .drawWithCache {
-                            val glow = Brush.radialGradient(
-                                colors = listOf(
-                                    CoralPrimary.copy(alpha = 0.08f),
-                                    Color.Transparent,
-                                ),
-                                center = Offset(size.width / 2f, size.height * 0.45f),
-                                radius = size.height * 0.46f,
-                            )
-                            onDrawBehind { drawRect(brush = glow) }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .height(342.dp)
-                            .aspectRatio(
-                                if (anatomyView != null) anatomyView.width / anatomyView.height else 0.5f
-                            )
-                            .pointerInput(gender, side) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        if (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) {
-                                            val pos = event.changes.firstOrNull()?.position
-                                            if (pos != null) {
-                                                hoveredSlug = hitTest(pos, Size(size.width.toFloat(), size.height.toFloat()))?.slug
-                                            }
-                                        } else if (event.type == PointerEventType.Exit) {
-                                            hoveredSlug = null
+                        .align(Alignment.Center)
+                        .padding(top = 18.dp, bottom = 22.dp)
+                        .height(312.dp)
+                        .aspectRatio(
+                            if (anatomyView != null) anatomyView.width / anatomyView.height else 0.5f
+                        )
+                        .pointerInput(gender, side) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) {
+                                        val pos = event.changes.firstOrNull()?.position
+                                        if (pos != null) {
+                                            hoveredSlug = hitTest(pos, Size(size.width.toFloat(), size.height.toFloat()))?.slug
                                         }
+                                    } else if (event.type == PointerEventType.Exit) {
+                                        hoveredSlug = null
                                     }
                                 }
                             }
-                            .pointerInput(gender, side) {
-                                detectTapGestures { pos ->
+                        }
+                        .pointerInput(gender, side) {
+                            detectTapGestures { pos ->
+                                val hit = hitTest(pos, Size(size.width.toFloat(), size.height.toFloat()))
+                                if (hit != null) {
+                                    if (hit.slug != selectedSlug) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    selectedSlug = hit.slug
+                                    hoveredSlug = null
+                                }
+                            }
+                        }
+                        .pointerInput(gender, side) {
+                            detectDragGestures(
+                                onDragStart = { pos ->
                                     val hit = hitTest(pos, Size(size.width.toFloat(), size.height.toFloat()))
                                     if (hit != null) {
-                                        if (hit.slug != selectedSlug) {
+                                        if (hit.slug != hoveredSlug) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
-                                        selectedSlug = hit.slug
-                                        hoveredSlug = null
+                                        hoveredSlug = hit.slug
                                     }
+                                },
+                                onDrag = { change, _ ->
+                                    val hit = hitTest(change.position, Size(size.width.toFloat(), size.height.toFloat()))
+                                    if (hit != null && hit.slug != hoveredSlug) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        hoveredSlug = hit.slug
+                                    }
+                                },
+                                onDragEnd = {
+                                    hoveredSlug?.let { selectedSlug = it }
+                                    hoveredSlug = null
+                                },
+                                onDragCancel = { hoveredSlug = null },
+                            )
+                        },
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val view = anatomyView ?: return@Canvas
+                        val sx = size.width / view.width
+                        val sy = size.height / view.height
+                        val strokeSvg = 1.6f / sx
+
+                        withTransform({
+                            scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero)
+                            translate(left = -view.minX, top = -view.minY)
+                        }) {
+                            for (part in view.parts) {
+                                val isActive = part.slug == (hoveredSlug ?: selectedSlug)
+                                val fillColor = when {
+                                    part.filter == null -> neutralBodyColor
+                                    mode == AnatomyMode.HEATMAP -> {
+                                        val sets = loadForPart(part)
+                                        when {
+                                            sets >= 8 -> HeatHigh
+                                            sets >= 4 -> HeatMid
+                                            sets >= 1 -> HeatLow
+                                            isActive -> CoralPrimary.copy(alpha = 0.45f)
+                                            else -> muscleIdleColor
+                                        }
+                                    }
+                                    isActive -> CoralPrimary
+                                    else -> muscleIdleColor
                                 }
-                            }
-                            .pointerInput(gender, side) {
-                                detectDragGestures(
-                                    onDragStart = { pos ->
-                                        val hit = hitTest(pos, Size(size.width.toFloat(), size.height.toFloat()))
-                                        if (hit != null) {
-                                            if (hit.slug != hoveredSlug) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            hoveredSlug = hit.slug
-                                        }
-                                    },
-                                    onDrag = { change, _ ->
-                                        val hit = hitTest(change.position, Size(size.width.toFloat(), size.height.toFloat()))
-                                        if (hit != null && hit.slug != hoveredSlug) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            hoveredSlug = hit.slug
-                                        }
-                                    },
-                                    onDragEnd = {
-                                        hoveredSlug?.let { selectedSlug = it }
-                                        hoveredSlug = null
-                                    },
-                                    onDragCancel = { hoveredSlug = null },
-                                )
-                            },
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val view = anatomyView ?: return@Canvas
-                            val sx = size.width / view.width
-                            val sy = size.height / view.height
-                            val strokeSvg = 1.6f / sx
 
-                            withTransform({
-                                scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero)
-                                translate(left = -view.minX, top = -view.minY)
-                            }) {
-                                for (part in view.parts) {
-                                    val isActive = part.slug == (hoveredSlug ?: selectedSlug)
-                                    val fillColor = when {
-                                        part.filter == null -> neutralBodyColor
-                                        mode == AnatomyMode.HEATMAP -> {
-                                            val sets = loadForPart(part)
-                                            when {
-                                                sets >= 8 -> HeatHigh
-                                                sets >= 4 -> HeatMid
-                                                sets >= 1 -> HeatLow
-                                                isActive -> CoralPrimary.copy(alpha = 0.35f)
-                                                else -> muscleIdleColor
-                                            }
-                                        }
-                                        isActive -> CoralPrimary
-                                        else -> muscleIdleColor
-                                    }
-
-                                    for (p in part.paths) {
-                                        drawPath(path = p, color = fillColor)
-                                        if (part.filter != null) {
-                                            drawPath(
-                                                path = p,
-                                                color = if (isActive && mode == AnatomyMode.HEATMAP) CoralPrimary else muscleStrokeColor,
-                                                style = Stroke(width = if (isActive && mode == AnatomyMode.HEATMAP) strokeSvg * 2.2f else strokeSvg),
-                                            )
-                                        }
+                                for (p in part.paths) {
+                                    drawPath(path = p, color = fillColor)
+                                    if (part.filter != null) {
+                                        drawPath(
+                                            path = p,
+                                            color = if (isActive && mode == AnatomyMode.HEATMAP) Color.White else muscleStrokeColor,
+                                            style = Stroke(width = if (isActive && mode == AnatomyMode.HEATMAP) strokeSvg * 2.2f else strokeSvg),
+                                        )
                                     }
                                 }
                             }
@@ -491,49 +511,259 @@ fun AnatomyScreen(
                     }
                 }
 
-                AnimatedVisibility(
-                    visible = mode == AnatomyMode.HEATMAP,
-                    enter = expandVertically(tween(200)) + fadeIn(tween(180)),
-                    exit = shrinkVertically(tween(160)) + fadeOut(tween(140)),
+                // Top-left floating glass badge: Live Active Muscle Name
+                activePart?.let { part ->
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(14.dp)
+                            .clip(AnatomyPillShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .border(BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f)), AnatomyPillShape)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        AnimatedContent(
+                            targetState = part.labelVi,
+                            transitionSpec = { fadeIn(tween(140)).togetherWith(fadeOut(tween(100))) },
+                            label = "stageMuscleLabel",
+                        ) { label ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(CoralPrimary),
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Top-right floating glass button: Flip Front / Back
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val nextSide = if (side == BodySide.FRONT) BodySide.BACK else BodySide.FRONT
+                        side = nextSide
+                        hoveredSlug = null
+                        selectedSlug = if (nextSide == BodySide.FRONT) "chest" else "upper-back"
+                    },
+                    shape = AnatomyPillShape,
+                    color = Color.White.copy(alpha = 0.10f),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(14.dp)
+                        .pressScale(0.92f),
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        HeatLegendDot(color = muscleIdleColor, label = "0 set")
-                        HeatLegendDot(color = HeatLow, label = "1–3")
-                        HeatLegendDot(color = HeatMid, label = "4–7")
-                        HeatLegendDot(color = HeatHigh, label = "8+ set")
+                        Icon(
+                            imageVector = Icons.Rounded.FlipCameraAndroid,
+                            contentDescription = "Xoay trước / sau",
+                            tint = SolarAccentTint,
+                            modifier = Modifier
+                                .size(15.dp)
+                                .graphicsLayer { rotationZ = flipRotation },
+                        )
+                        Text(
+                            text = if (side == BodySide.FRONT) "Trước" else "Sau",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                    }
+                }
+
+                // Bottom-center stage overlay: Heatmap Legend OR subtle explore hint
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp),
+                ) {
+                    AnimatedVisibility(
+                        visible = mode == AnatomyMode.HEATMAP,
+                        enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+                        exit = shrinkVertically(tween(140)) + fadeOut(tween(120)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(AnatomyPillShape)
+                                .background(Color.Black.copy(alpha = 0.35f))
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            HeatLegendDot(color = muscleIdleColor, label = "0")
+                            HeatLegendDot(color = HeatLow, label = "1–3")
+                            HeatLegendDot(color = HeatMid, label = "4–7")
+                            HeatLegendDot(color = HeatHigh, label = "8+ set")
+                        }
                     }
                 }
             }
         }
 
-        // 3. Dashboard-Themed Engraved Muscle Inspector Bento Card
-        if (activePart != null) {
-            item(key = "muscle_inspector", contentType = "inspector") {
-                AnimatedContent(
-                    targetState = activePart,
-                    transitionSpec = {
-                        (fadeIn(tween(160)) + slideInVertically(tween(160)) { it / 6 })
-                            .togetherWith(fadeOut(tween(110)))
-                    },
-                    label = "inspectorTransition",
-                ) { part ->
-                    MuscleInspectorCard(
-                        part = part,
-                        exerciseCount = matchingExercises.size,
-                        weeklyLoad = activePartLoad,
-                        onOpenLibrary = onOpenLibrary,
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                    )
+        // 4. Quick Muscle Jump Pills for the current side
+        if (selectableParts.isNotEmpty()) {
+            item(key = "muscle_chips") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    items(selectableParts, key = { "${side.name}_${it.slug}" }) { part ->
+                        val isSelected = activePart?.slug == part.slug
+                        val chipBg by animateColorAsState(
+                            targetValue = if (isSelected) CoralPrimary.copy(alpha = 0.92f) else MaterialTheme.colorScheme.surfaceVariant,
+                            animationSpec = tween(150),
+                            label = "muscleChipBg",
+                        )
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedSlug = part.slug
+                                hoveredSlug = null
+                            },
+                            shape = AnatomyPillShape,
+                            color = chipBg,
+                            border = if (isSelected) null else BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                            ),
+                            modifier = Modifier.pressScale(0.94f),
+                        ) {
+                            Text(
+                                text = part.labelVi,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // 4. Dashboard-Themed Engraved Exercise Carousel
+        // 5. Compact Single-Row Muscle Stats Strip
+        if (activePart != null) {
+            item(key = "muscle_stats_strip") {
+                val volFormatted = remember(activePartLoad.volumeKg) {
+                    NumberFormat.getIntegerInstance(Locale.US).format(activePartLoad.volumeKg.toLong())
+                }
+                Surface(
+                    shape = AnatomyStripShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        AnatomyStatColumn(
+                            value = "${activePartLoad.sets}",
+                            label = "SET / 7 NGÀY",
+                            accent = if (activePartLoad.sets > 0) EmeraldGood else MaterialTheme.colorScheme.onSurface,
+                        )
+                        AnatomyStatColumn(
+                            value = "$volFormatted kg",
+                            label = "KHỐI LƯỢNG",
+                            accent = MaterialTheme.colorScheme.onSurface,
+                        )
+                        AnatomyStatColumn(
+                            value = "${matchingExercises.size} bài",
+                            label = "THƯ VIỆN 3D",
+                            accent = CoralPrimary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5b. Smart 7-Day Workout Generator Banner (auto-builds workout for undertrained muscles!)
+        if (allExercises.isNotEmpty()) {
+            item(key = "smart_workout_banner") {
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showSmartSheet = true
+                    },
+                    shape = AnatomyStripShape,
+                    color = CoralPrimary.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .pressScale(0.97f),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(CoralPrimary.copy(alpha = 0.92f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SolarIcon(
+                                icon = SolarIcons.Bolt,
+                                contentDescription = null,
+                                tint = Color.White,
+                                size = 18.dp,
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Tạo buổi tập cho cơ chưa tập",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Tự động chọn 5–6 bài 3D từ nhóm cơ ít tập 7 ngày qua",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        SolarIcon(
+                            icon = SolarIcons.ArrowRight,
+                            contentDescription = null,
+                            tint = CoralPrimary,
+                            size = 18.dp,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 6. Matching Exercises Section + Real 3D Preview Cards
         if (matchingExercises.isNotEmpty() && activePart != null) {
-            item(key = "muscle_exercises_header", contentType = "section_header") {
+            item(key = "muscle_exercises_header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -542,19 +772,16 @@ fun AnatomyScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = buildAnnotatedString {
-                            append("Bài tập ")
-                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = CoralPrimary)) {
-                                append(activePart.labelVi)
-                            }
-                        },
+                        text = "Bài tập ${activePart.labelVi}",
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Surface(
                         onClick = onOpenLibrary,
                         shape = AnatomyPillShape,
-                        color = CoralPrimary.copy(alpha = 0.16f),
+                        color = CoralPrimary.copy(alpha = 0.14f),
+                        modifier = Modifier.pressScale(0.94f),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -578,7 +805,7 @@ fun AnatomyScreen(
                 }
             }
 
-            item(key = "muscle_exercises_carousel", contentType = "carousel") {
+            item(key = "muscle_exercises_carousel") {
                 val topExercises = remember(matchingExercises) { matchingExercises.take(12) }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -588,9 +815,12 @@ fun AnatomyScreen(
                         items = topExercises,
                         key = { it.id },
                     ) { ex ->
-                        AnatomyExerciseTile(
+                        AnatomyExerciseCard(
                             exercise = ex,
                             targetRawMuscles = activePart.rawMuscleNames,
+                            exerciseLibrary = exerciseLibrary,
+                            preferredSex = preferredSex,
+                            isDark = isDark,
                             onClick = { onSelectExercise(ex) },
                         )
                     }
@@ -599,152 +829,212 @@ fun AnatomyScreen(
         }
     }
     }
-}
 
-@Composable
-private fun IconToggleSegment(
-    icon: com.lyang.fitness.ui.icons.SolarDuotoneVector,
-    contentDescription: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val bg by animateColorAsState(
-        targetValue = if (selected) CoralPrimary else Color.Transparent,
-        animationSpec = tween(160),
-        label = "iconSegBg",
-    )
-    val tint by animateColorAsState(
-        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(160),
-        label = "iconSegTint",
-    )
-    Box(
-        modifier = Modifier
-            .size(32.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        SolarIcon(
-            icon = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            secondaryTint = tint.copy(alpha = if (selected) 0.45f else 0.34f),
-            size = 17.dp,
-        )
-    }
-}
-
-@Composable
-private fun MuscleInspectorCard(
-    part: ParsedAnatomyPart,
-    exerciseCount: Int,
-    weeklyLoad: MuscleWeeklyLoad,
-    onOpenLibrary: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val volumeFormatted = remember(weeklyLoad.volumeKg) {
-        val rounded = weeklyLoad.volumeKg.toLong()
-        NumberFormat.getIntegerInstance(Locale.US).format(rounded)
-    }
-
-    Surface(
-        onClick = onOpenLibrary,
-        shape = AnatomyCardShape,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .height(92.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(AnatomyCardShape),
-        ) {
-            // Engraved Solar Anatomy watermark matching Dashboard Bento style
-            SolarIcon(
-                icon = if (weeklyLoad.sets > 0) SolarIcons.Fire else SolarIcons.Dumbbell,
-                contentDescription = null,
-                tint = CoralPrimary.copy(alpha = 0.12f),
-                secondaryTint = CoralPrimary.copy(alpha = 0.05f),
-                size = 64.dp,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = 12.dp, y = 14.dp)
-                    .graphicsLayer { rotationZ = -12f },
+    if (showSmartSheet && allExercises.isNotEmpty()) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val scope = rememberCoroutineScope()
+        val suggestion = remember(sessions, allExercises, smartEquipMode) {
+            SmartWorkoutGenerator.generate(
+                sessions = sessions,
+                allExercises = allExercises,
+                findExercise = findExercise,
+                equipmentMode = smartEquipMode,
             )
+        }
 
-            Row(
+        ModalBottomSheet(
+            onDismissRequest = { showSmartSheet = false },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.SpaceBetween,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = part.labelVi,
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "Gợi ý buổi tập hôm nay",
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
+                        Text(
+                            text = "Ưu tiên cơ ít tập 7 ngày qua: ${suggestion.undertrainedGroups.joinToString(", ") { it.labelVi }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CoralPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            scope.launch {
+                                runCatching { sheetState.hide() }
+                                showSmartSheet = false
+                            }
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .pressScale(0.92f),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Đóng", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                // Equipment Mode Switcher
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(AnatomyPillShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SmartEquipmentMode.entries.forEach { eqMode ->
+                        val selected = smartEquipMode == eqMode
                         Surface(
+                            onClick = { smartEquipMode = eqMode },
                             shape = AnatomyPillShape,
-                            color = CoralPrimary.copy(alpha = 0.16f),
+                            color = if (selected) CoralPrimary.copy(alpha = 0.92f) else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .pressScale(0.95f),
                         ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = eqMode.labelVi,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Preview generated exercises
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    suggestion.routine.exercises.forEachIndexed { idx, re ->
+                        Surface(
+                            onClick = {
+                                findExercise(re.exerciseId)?.let { ex ->
+                                    showSmartSheet = false
+                                    onSelectExercise(ex)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pressScale(0.97f),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(SolarOrangeSoft),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = CoralPrimary,
+                                    )
+                                }
+                                Text(
+                                    text = re.exerciseName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "${re.targetSets}×${re.targetReps}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CoralPrimary,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Action Row: Save Routine | Start Now
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        onClick = {
+                            scope.launch {
+                                runCatching { sheetState.hide() }
+                                showSmartSheet = false
+                                onSaveSmartRoutine(suggestion.routine)
+                            }
+                        },
+                        shape = AnatomyPillShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .pressScale(0.95f),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = "$exerciseCount bài",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "Lưu lịch",
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = CoralPrimary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    Box(
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .height(46.dp)
+                            .pressScale(0.95f)
+                            .clip(AnatomyPillShape)
+                            .background(CoralPrimary.copy(alpha = 0.92f))
+                            .clickable {
+                                scope.launch {
+                                    runCatching { sheetState.hide() }
+                                    showSmartSheet = false
+                                    onStartSmartWorkout(suggestion.routine)
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (weeklyLoad.sets > 0) {
-                                "7 ngày: ${weeklyLoad.sets} set • $volumeFormatted kg"
-                            } else {
-                                "Tuần này chưa tập"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (weeklyLoad.sets > 0) EmeraldGood else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (weeklyLoad.sets > 0) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = "Tập ngay",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
                         )
                     }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(CoralPrimary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SolarIcon(
-                        icon = SolarIcons.ArrowRight,
-                        contentDescription = "Mở thư viện",
-                        tint = Color.White,
-                        size = 18.dp,
-                    )
                 }
             }
         }
@@ -752,11 +1042,42 @@ private fun MuscleInspectorCard(
 }
 
 @Composable
-private fun AnatomyExerciseTile(
+private fun AnatomyStatColumn(
+    value: String,
+    label: String,
+    accent: Color,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.ExtraBold,
+            color = accent,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 9.5.sp,
+            letterSpacing = 0.6.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun AnatomyExerciseCard(
     exercise: Exercise,
     targetRawMuscles: Set<String>,
+    exerciseLibrary: ExerciseLibrary?,
+    preferredSex: ExerciseSex,
+    isDark: Boolean,
     onClick: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val accentArgb = remember { CoralPrimary.toArgb() }
     val sharePct = remember(exercise.id, targetRawMuscles) {
         val share = exercise.muscles
             .filter { it.name in targetRawMuscles }
@@ -770,48 +1091,89 @@ private fun AnatomyExerciseTile(
         match?.let { ExerciseCatalogRepository.muscleLabelVi(it.name) } ?: ""
     }
 
+    var previewBitmap by remember(exercise.id, preferredSex, isDark) {
+        mutableStateOf(
+            ExerciseThumbnailRenderer.getCached(
+                exerciseId = exercise.id,
+                sex = preferredSex,
+                isDark = isDark,
+            ),
+        )
+    }
+
+    LaunchedEffect(exercise.id, preferredSex, isDark, exerciseLibrary) {
+        if (previewBitmap == null && exerciseLibrary != null) {
+            previewBitmap = ExerciseThumbnailRenderer.loadOrRender(
+                context = context,
+                library = exerciseLibrary,
+                exercise = exercise,
+                sex = preferredSex,
+                isDark = isDark,
+                accentArgb = accentArgb,
+            )
+        }
+    }
+
     Surface(
         onClick = onClick,
         shape = AnatomyExCardShape,
         color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
         modifier = Modifier
-            .width(172.dp)
-            .height(106.dp)
+            .width(218.dp)
+            .height(94.dp)
             .pressScale(0.96f),
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(AnatomyExCardShape),
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Engraved Solar Dumbbell watermark in bottom-right corner (matching Dashboard tiles)
-            SolarIcon(
-                icon = SolarIcons.Dumbbell,
-                contentDescription = null,
-                tint = CoralPrimary.copy(alpha = 0.11f),
-                secondaryTint = CoralPrimary.copy(alpha = 0.05f),
-                size = 46.dp,
+            // Left 3D Preview Thumbnail
+            val thumbBg = if (isDark) Color(0xFF141824) else Color(0xFFF3F4F8)
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = 8.dp, y = 10.dp)
-                    .graphicsLayer { rotationZ = -16f },
-            )
+                    .size(width = 62.dp, height = 74.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(thumbBg)
+                    .border(
+                        BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        RoundedCornerShape(14.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bmp = previewBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = exercise.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    SolarIcon(
+                        icon = SolarIcons.Dumbbell,
+                        contentDescription = null,
+                        tint = CoralPrimary.copy(alpha = 0.45f),
+                        size = 24.dp,
+                    )
+                }
+            }
 
+            // Right Exercise Info
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Surface(
                         shape = AnatomyPillShape,
-                        color = CoralPrimary.copy(alpha = 0.16f),
+                        color = CoralPrimary.copy(alpha = 0.14f),
                     ) {
                         Text(
                             text = "$primaryLabel $sharePct%",
@@ -819,7 +1181,8 @@ private fun AnatomyExerciseTile(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = CoralPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                         )
                     }
                     if (exercise.mistakes.isNotEmpty()) {
@@ -827,7 +1190,7 @@ private fun AnatomyExerciseTile(
                             icon = SolarIcons.Stars,
                             contentDescription = "Có sửa lỗi 3D",
                             tint = CoralPrimary,
-                            size = 14.dp,
+                            size = 13.dp,
                         )
                     }
                 }
@@ -849,18 +1212,19 @@ private fun AnatomyExerciseTile(
 private fun HeatLegendDot(color: Color, label: String) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(10.dp)
+                .size(8.dp)
                 .clip(CircleShape)
                 .background(color),
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 10.sp,
+            color = Color.White.copy(alpha = 0.85f),
         )
     }
 }

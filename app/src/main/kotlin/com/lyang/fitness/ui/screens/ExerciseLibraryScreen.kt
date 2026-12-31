@@ -1,13 +1,19 @@
 package com.lyang.fitness.ui.screens
 
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint as AndroidPaint
+import android.util.LruCache
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +36,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.LinearScale
+import androidx.compose.material.icons.rounded.PrecisionManufacturing
+import androidx.compose.material.icons.rounded.SportsBasketball
+import androidx.compose.material.icons.rounded.SportsGymnastics
+import androidx.compose.material.icons.rounded.SportsHandball
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,14 +66,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -68,14 +87,18 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.talktofit.exerciseplayer.Exercise
+import app.talktofit.exerciseplayer.ExerciseLibrary
+import app.talktofit.exerciseplayer.ExerciseSex
 import com.lyang.fitness.R
 import com.lyang.fitness.data.repository.CatalogState
+import com.lyang.fitness.data.repository.EquipmentFilter
 import com.lyang.fitness.data.repository.ExerciseCatalogRepository
 import com.lyang.fitness.data.repository.MuscleGroupFilter
 import com.lyang.fitness.ui.components.AnatomyMapCache
 import com.lyang.fitness.ui.components.BackdropStyle
 import com.lyang.fitness.ui.components.BodyGender
 import com.lyang.fitness.ui.components.BodySide
+import com.lyang.fitness.ui.components.ExerciseThumbnailRenderer
 import com.lyang.fitness.ui.components.TransparentScreenBackdrop
 import com.lyang.fitness.ui.components.pressScale
 import com.lyang.fitness.ui.icons.SolarIcon
@@ -83,38 +106,42 @@ import com.lyang.fitness.ui.icons.SolarIcons
 import com.lyang.fitness.ui.theme.CoralDark
 import com.lyang.fitness.ui.theme.CoralPrimary
 import com.lyang.fitness.ui.theme.EmeraldGood
+import com.lyang.fitness.ui.theme.SolarOrangeLight
 import com.lyang.fitness.ui.theme.SolarOrangeSoft
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 
 private val LibPillShape = RoundedCornerShape(50)
 private val LibBannerCardShape = RoundedCornerShape(22.dp)
-private val LibSpotlightShape = RoundedCornerShape(22.dp)
 private val LibRowCardShape = RoundedCornerShape(22.dp)
-private val LibSearchOrbGradient = Brush.radialGradient(
-    colors = listOf(Color(0xFFFFB26B), CoralPrimary, CoralDark),
-)
+private val LibSearchOrbGradient: Brush
+    get() = Brush.radialGradient(
+        colors = listOf(SolarOrangeLight, CoralPrimary, CoralDark),
+    )
 
 @Composable
 fun ExerciseLibraryScreen(
     catalogState: CatalogState,
+    exerciseLibrary: ExerciseLibrary? = null,
+    preferredSex: ExerciseSex = ExerciseSex.MALE,
     pickerMode: Boolean = false,
     onSelectExercise: (Exercise) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableStateOf(MuscleGroupFilter.ALL) }
+    var equipmentFilter by rememberSaveable { mutableStateOf(EquipmentFilter.ALL) }
     var onlyWithMistakes by rememberSaveable { mutableStateOf(false) }
 
     val readyCatalog = catalogState as? CatalogState.Ready
     val allExercises = readyCatalog?.exercises.orEmpty()
     val countsByGroup = readyCatalog?.countsByGroup.orEmpty()
-    val spotlightExercises = readyCatalog?.spotlightExercises.orEmpty()
 
-    val filtered = remember(allExercises, query, selectedFilter, onlyWithMistakes) {
+    val filtered = remember(allExercises, query, selectedFilter, equipmentFilter, onlyWithMistakes) {
         val trimmed = query.trim().lowercase()
         allExercises.filter { ex ->
             val matchesGroup = selectedFilter == MuscleGroupFilter.ALL ||
                 ex.muscles.any { it.name in selectedFilter.rawMuscles && it.share >= 0.4f }
+            val matchesEquipment = ExerciseCatalogRepository.matchesEquipment(ex, equipmentFilter)
             val matchesMistake = !onlyWithMistakes || ex.mistakes.isNotEmpty()
             val matchesQuery = trimmed.isEmpty() ||
                 ex.name.lowercase().contains(trimmed) ||
@@ -122,11 +149,11 @@ fun ExerciseLibraryScreen(
                     it.name.lowercase().contains(trimmed) ||
                         ExerciseCatalogRepository.muscleLabelVi(it.name).lowercase().contains(trimmed)
                 }
-            matchesGroup && matchesMistake && matchesQuery
+            matchesGroup && matchesEquipment && matchesMistake && matchesQuery
         }
     }
 
-    var visibleCount by remember(query, selectedFilter, onlyWithMistakes) {
+    var visibleCount by remember(query, selectedFilter, equipmentFilter, onlyWithMistakes) {
         mutableIntStateOf(10)
     }
     val displayed = remember(filtered, visibleCount) {
@@ -146,12 +173,6 @@ fun ExerciseLibraryScreen(
                 }
             }
     }
-
-    val showSpotlight = !pickerMode &&
-        query.isBlank() &&
-        selectedFilter == MuscleGroupFilter.ALL &&
-        !onlyWithMistakes &&
-        spotlightExercises.isNotEmpty()
 
     Box(
         modifier = Modifier
@@ -284,49 +305,22 @@ fun ExerciseLibraryScreen(
                             }
                         }
 
-                        // B. Spotlight 3D Form Comparison Carousel (shown on default browse)
-                        if (showSpotlight) {
-                            item(key = "spotlight_header", contentType = "section_header") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 20.dp, end = 20.dp, top = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = buildAnnotatedString {
-                                            append("Nổi bật • ")
-                                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = CoralPrimary)) {
-                                                append("Sửa lỗi 3D")
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onBackground,
+                        // B. Specific Equipment Filter Pills with Icons
+                        item(key = "equipment_filter", contentType = "equipment_filter") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                items(
+                                    items = EquipmentFilter.entries,
+                                    key = { "eq_${it.name}" },
+                                ) { eq ->
+                                    EquipmentFilterPill(
+                                        filter = eq,
+                                        selected = equipmentFilter == eq,
+                                        onClick = { equipmentFilter = eq },
                                     )
-                                    Text(
-                                        text = "Chạm xem",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-
-                            item(key = "spotlight_carousel", contentType = "spotlight") {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    items(
-                                        items = spotlightExercises,
-                                        key = { "spot_${it.id}" },
-                                    ) { ex ->
-                                        SpotlightExerciseCard(
-                                            exercise = ex,
-                                            onClick = { onSelectExercise(ex) },
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -440,6 +434,8 @@ fun ExerciseLibraryScreen(
                                 Box(modifier = Modifier.padding(horizontal = 20.dp)) {
                                     ExerciseLibraryCard(
                                         exercise = exercise,
+                                        exerciseLibrary = exerciseLibrary,
+                                        preferredSex = preferredSex,
                                         pickerMode = pickerMode,
                                         onClick = { onSelectExercise(exercise) },
                                     )
@@ -669,99 +665,62 @@ private fun MuscleGroupBannerCard(
 }
 
 @Composable
-private fun SpotlightExerciseCard(
-    exercise: Exercise,
+private fun EquipmentFilterPill(
+    filter: EquipmentFilter,
+    selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val primary = remember(exercise.id) { exercise.muscles.maxByOrNull { it.share } }
-    val illustrationRes = remember(primary?.name) { rawMuscleIllustration(primary?.name) }
-    val primaryPct = primary?.let { (it.share * 100).toInt() } ?: 0
+    val bg by animateColorAsState(
+        targetValue = if (selected) CoralPrimary.copy(alpha = 0.92f) else MaterialTheme.colorScheme.surfaceVariant,
+        animationSpec = tween(160),
+        label = "eqPillBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+        animationSpec = tween(160),
+        label = "eqPillText",
+    )
+    val icon = when (filter) {
+        EquipmentFilter.ALL -> Icons.Rounded.Apps
+        EquipmentFilter.BODYWEIGHT -> Icons.Rounded.AccessibilityNew
+        EquipmentFilter.DUMBBELL -> Icons.Rounded.FitnessCenter
+        EquipmentFilter.BARBELL -> Icons.Rounded.LinearScale
+        EquipmentFilter.MACHINE -> Icons.Rounded.PrecisionManufacturing
+        EquipmentFilter.CABLE -> Icons.Rounded.Cable
+        EquipmentFilter.BAND -> Icons.Rounded.AllInclusive
+        EquipmentFilter.KETTLEBELL -> Icons.Rounded.SportsHandball
+        EquipmentFilter.PULL_UP_BAR -> Icons.Rounded.SportsGymnastics
+        EquipmentFilter.OTHER -> Icons.Rounded.SportsBasketball
+    }
 
     Surface(
         onClick = onClick,
-        shape = LibSpotlightShape,
-        shadowElevation = 2.dp,
-        modifier = Modifier
-            .width(204.dp)
-            .height(114.dp)
-            .pressScale(0.96f),
+        shape = LibPillShape,
+        color = bg,
+        border = if (selected) null else BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+        ),
+        modifier = Modifier.pressScale(0.94f),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Image(
-                painter = painterResource(id = illustrationRes),
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = icon,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                tint = if (selected) Color.White else CoralPrimary,
+                modifier = Modifier.size(15.dp),
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithCache {
-                        val scrim = Brush.horizontalGradient(
-                            0.0f to Color(0xD90B0E17),
-                            0.65f to Color(0x880B0E17),
-                            1.0f to Color(0x260B0E17),
-                        )
-                        onDrawBehind { drawRect(brush = scrim) }
-                    },
+            Text(
+                text = filter.labelVi,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
             )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(13.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        shape = LibPillShape,
-                        color = CoralPrimary,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            SolarIcon(
-                                icon = SolarIcons.Stars,
-                                contentDescription = null,
-                                tint = Color.White,
-                                size = 11.dp,
-                            )
-                            Text(
-                                text = "${exercise.mistakes.size} lỗi 3D",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                            )
-                        }
-                    }
-
-                    if (primary != null) {
-                        Text(
-                            text = "${ExerciseCatalogRepository.muscleLabelVi(primary.name)} $primaryPct%",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFFFC194),
-                        )
-                    }
-                }
-
-                Text(
-                    text = exercise.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }
@@ -800,6 +759,8 @@ private fun CompactMusclePill(
 @Composable
 private fun ExerciseLibraryCard(
     exercise: Exercise,
+    exerciseLibrary: ExerciseLibrary?,
+    preferredSex: ExerciseSex,
     pickerMode: Boolean,
     onClick: () -> Unit,
 ) {
@@ -851,11 +812,13 @@ private fun ExerciseLibraryCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Transparent anatomical muscle-preview thumbnail (auto front/back view!)
-                ExerciseMuscleThumbnail(
+                // Real 3D exercise pose preview thumbnail (offscreen GL + disk cache, silhouette fallback)
+                Real3DExerciseThumbnail(
                     exercise = exercise,
+                    exerciseLibrary = exerciseLibrary,
+                    preferredSex = preferredSex,
                     accentColor = primaryAccent,
-                    modifier = Modifier.size(width = 46.dp, height = 58.dp),
+                    modifier = Modifier.size(width = 68.dp, height = 78.dp),
                 )
 
                 Column(
@@ -997,6 +960,147 @@ private val BackFacingMuscles = setOf(
     "Lats", "Upper Back", "Lower Back", "Traps", "Rear Delts", "Glutes", "Hamstrings", "Triceps", "Calves",
 )
 
+private object ExerciseThumbnailCache {
+    private val cache = LruCache<String, ImageBitmap>(96)
+
+    fun getOrRender(
+        key: String,
+        widthPx: Int,
+        heightPx: Int,
+        anatomy: com.lyang.fitness.ui.components.ParsedAnatomyView,
+        shareByRawMuscle: Map<String, Float>,
+        accentColor: Color,
+        bodyBaseColor: Color,
+        muscleIdleColor: Color,
+    ): ImageBitmap {
+        cache.get(key)?.let { return it }
+
+        val w = widthPx.coerceAtLeast(1)
+        val h = heightPx.coerceAtLeast(1)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(bmp)
+        val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            style = AndroidPaint.Style.FILL
+        }
+
+        val scale = minOf(w.toFloat() / anatomy.width, h.toFloat() / anatomy.height)
+        val dx = (w - anatomy.width * scale) / 2f
+        val dy = (h - anatomy.height * scale) / 2f
+
+        canvas.save()
+        canvas.translate(dx, dy)
+        canvas.scale(scale, scale)
+        canvas.translate(-anatomy.minX, -anatomy.minY)
+
+        val baseArgb = bodyBaseColor.toArgb()
+        val idleArgb = muscleIdleColor.toArgb()
+        val primaryArgb = accentColor.toArgb()
+        val secondaryArgb = accentColor.copy(alpha = 0.45f).toArgb()
+
+        for (part in anatomy.parts) {
+            val maxShare = if (part.filter == null) {
+                0f
+            } else {
+                part.rawMuscleNames.maxOfOrNull { shareByRawMuscle[it] ?: 0f } ?: 0f
+            }
+            paint.color = when {
+                part.filter == null -> baseArgb
+                maxShare >= 0.45f -> primaryArgb
+                maxShare >= 0.15f -> secondaryArgb
+                else -> idleArgb
+            }
+            for (path in part.paths) {
+                canvas.drawPath(path.asAndroidPath(), paint)
+            }
+        }
+        canvas.restore()
+
+        val imageBitmap = bmp.asImageBitmap()
+        cache.put(key, imageBitmap)
+        return imageBitmap
+    }
+}
+
+private val ThumbFrameShape = RoundedCornerShape(15.dp)
+
+@Composable
+private fun Real3DExerciseThumbnail(
+    exercise: Exercise,
+    exerciseLibrary: ExerciseLibrary?,
+    preferredSex: ExerciseSex,
+    accentColor: Color,
+    forceDark: Boolean? = null,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val isDark = forceDark ?: isSystemInDarkTheme()
+    val accentArgb = remember { CoralPrimary.toArgb() }
+
+    var previewBitmap by remember(exercise.id, preferredSex, isDark) {
+        mutableStateOf(
+            ExerciseThumbnailRenderer.getCached(
+                exerciseId = exercise.id,
+                sex = preferredSex,
+                isDark = isDark,
+            ),
+        )
+    }
+
+    LaunchedEffect(exercise.id, preferredSex, isDark, exerciseLibrary) {
+        if (previewBitmap == null && exerciseLibrary != null) {
+            previewBitmap = ExerciseThumbnailRenderer.loadOrRender(
+                context = context,
+                library = exerciseLibrary,
+                exercise = exercise,
+                sex = preferredSex,
+                isDark = isDark,
+                accentArgb = accentArgb,
+            )
+        }
+    }
+
+    val previewAlpha by animateFloatAsState(
+        targetValue = if (previewBitmap != null) 1f else 0f,
+        animationSpec = tween(180),
+        label = "thumb3DFade",
+    )
+
+    val containerBg = if (isDark) Color(0xFF141824) else Color(0xFFF3F4F8)
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+
+    Box(
+        modifier = modifier
+            .clip(ThumbFrameShape)
+            .background(containerBg)
+            .border(BorderStroke(1.dp, borderColor), ThumbFrameShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Instant cached anatomical silhouette underneath while 3D preview renders on first visit
+        if (previewAlpha < 0.99f) {
+            ExerciseMuscleThumbnail(
+                exercise = exercise,
+                accentColor = accentColor,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(6.dp)
+                    .graphicsLayer { alpha = 1f - previewAlpha },
+            )
+        }
+
+        val bmp = previewBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = exercise.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = previewAlpha },
+            )
+        }
+    }
+}
+
 @Composable
 private fun ExerciseMuscleThumbnail(
     exercise: Exercise,
@@ -1004,6 +1108,7 @@ private fun ExerciseMuscleThumbnail(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val side = remember(exercise.id) {
         val top = exercise.muscles.maxByOrNull { it.share }?.name
         if (top != null && top in BackFacingMuscles) BodySide.BACK else BodySide.FRONT
@@ -1011,42 +1116,37 @@ private fun ExerciseMuscleThumbnail(
     val view = remember(side) {
         AnatomyMapCache.getView(context, BodyGender.MALE, side)
     }
-    val shareByRawMuscle = remember(exercise.id) {
-        exercise.muscles.associate { it.name to it.share }
-    }
     val bodyBaseColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
     val muscleIdleColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+    val widthPx = with(density) { 46.dp.roundToPx() }
+    val heightPx = with(density) { 58.dp.roundToPx() }
+    val cacheKey = "${exercise.id}_${side.name}_${accentColor.toArgb()}_${bodyBaseColor.toArgb()}_${widthPx}x$heightPx"
 
-    Canvas(modifier = modifier) {
-        val anatomy = view ?: return@Canvas
-        val scaleX = size.width / anatomy.width
-        val scaleY = size.height / anatomy.height
-        val s = minOf(scaleX, scaleY)
-        val dx = (size.width - anatomy.width * s) / 2f
-        val dy = (size.height - anatomy.height * s) / 2f
-
-        withTransform({
-            translate(left = dx, top = dy)
-            scale(scaleX = s, scaleY = s, pivot = Offset.Zero)
-            translate(left = -anatomy.minX, top = -anatomy.minY)
-        }) {
-            for (part in anatomy.parts) {
-                val maxShare = if (part.filter == null) {
-                    0f
-                } else {
-                    part.rawMuscleNames.maxOfOrNull { shareByRawMuscle[it] ?: 0f } ?: 0f
-                }
-                val color = when {
-                    part.filter == null -> bodyBaseColor
-                    maxShare >= 0.45f -> accentColor
-                    maxShare >= 0.15f -> accentColor.copy(alpha = 0.45f)
-                    else -> muscleIdleColor
-                }
-                for (path in part.paths) {
-                    drawPath(path = path, color = color)
-                }
-            }
+    val bitmap = remember(cacheKey, view) {
+        view?.let { anatomy ->
+            val shareByRawMuscle = exercise.muscles.associate { it.name to it.share }
+            ExerciseThumbnailCache.getOrRender(
+                key = cacheKey,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                anatomy = anatomy,
+                shareByRawMuscle = shareByRawMuscle,
+                accentColor = accentColor,
+                bodyBaseColor = bodyBaseColor,
+                muscleIdleColor = muscleIdleColor,
+            )
         }
+    }
+
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = modifier,
+        )
+    } else {
+        Box(modifier = modifier)
     }
 }
 

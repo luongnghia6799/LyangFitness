@@ -2,7 +2,6 @@ package com.lyang.fitness.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,8 +28,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.lyang.fitness.ui.components.pressScale
 import com.lyang.fitness.ui.theme.CoralDark
 import com.lyang.fitness.ui.theme.CoralPrimary
+import com.lyang.fitness.ui.theme.SolarOrangeLight
 
 private val EntryCardShape = RoundedCornerShape(22.dp)
 
@@ -46,12 +47,13 @@ fun CalorieScannerEntryCard(
     val isOver = todayCalories > safeGoal
 
     Surface(
+        onClick = onClick,
         shape = EntryCardShape,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .pressScale(0.98f),
     ) {
         Column(
             modifier = Modifier
@@ -69,7 +71,7 @@ fun CalorieScannerEntryCard(
                         .size(46.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(
-                            Brush.linearGradient(listOf(Color(0xFFFF9338), CoralPrimary, CoralDark))
+                            Brush.linearGradient(listOf(SolarOrangeLight, CoralPrimary, CoralDark))
                         ),
                     contentAlignment = Alignment.Center,
                 ) {

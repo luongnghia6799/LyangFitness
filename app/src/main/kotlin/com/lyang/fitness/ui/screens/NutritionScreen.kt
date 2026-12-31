@@ -17,10 +17,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -40,6 +44,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -82,17 +87,24 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -111,29 +123,45 @@ import com.lyang.fitness.data.model.MealType
 import com.lyang.fitness.data.model.NutritionGoals
 import com.lyang.fitness.data.nutrition.GeminiModelInfo
 import com.lyang.fitness.data.nutrition.NutritionPreferences
+import com.lyang.fitness.ui.components.BackdropStyle
+import com.lyang.fitness.ui.components.TransparentScreenBackdrop
+import com.lyang.fitness.ui.components.pressScale
 import com.lyang.fitness.ui.theme.AmberWarn
 import com.lyang.fitness.ui.theme.CoralDark
 import com.lyang.fitness.ui.theme.CoralPrimary
 import com.lyang.fitness.ui.theme.EmeraldGood
+import com.lyang.fitness.ui.theme.SolarAccentTint
+import com.lyang.fitness.ui.theme.SolarOrangeLight
 import com.lyang.fitness.ui.theme.SolarOrangeSoft
 import com.lyang.fitness.ui.viewmodel.FoodAnalysisUiState
 import com.lyang.fitness.ui.viewmodel.GeminiModelsUiState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
 
-private val NutritionCardShape = RoundedCornerShape(24.dp)
-private val NutritionSubCardShape = RoundedCornerShape(18.dp)
-private val ProteinColor = Color(0xFF2563EB)
+private val NutritionCardShape = RoundedCornerShape(26.dp)
+private val NutritionSubCardShape = RoundedCornerShape(20.dp)
+private val NutritionPillShape = RoundedCornerShape(50)
+private val ProteinColor = Color(0xFF3B82F6)
 private val CarbColor = AmberWarn
 private val FatColor = EmeraldGood
+private val FlatAccentFill: Color get() = CoralPrimary.copy(alpha = 0.92f)
+private val LightGlassDockBg = Color(0xCCFFFFFF)
+private val DarkGlassDockBg = Color(0xB8181D2A)
+private val LightGlassDockBorder = Color(0x240F172A)
+private val DarkGlassDockBorder = Color(0x2EFFFFFF)
+private val AccentGlassRim = Color(0x38FFFFFF)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -171,6 +199,7 @@ fun NutritionScreen(
     onSaveApiKey: (String) -> Unit,
     onSaveModel: (String) -> Unit,
     onFetchModels: (String?) -> Unit,
+    showBackButton: Boolean = true,
 ) {
     val context = LocalContext.current
     val dateKeyFormatter = remember { DateTimeFormatter.ISO_LOCAL_DATE }
@@ -246,207 +275,281 @@ fun NutritionScreen(
     }
 
     val hasAnyApiKey = apiKey.isNotBlank() || BuildConfig.DEFAULT_GEMINI_API_KEY.isNotBlank()
-    val isToday = selectedDate == LocalDate.now()
+    val today = remember { LocalDate.now() }
+    val loggedDateKeys = remember(meals) { meals.mapTo(HashSet()) { it.dateKey } }
+    var selectedMealFilter by remember { mutableStateOf<MealType?>(null) }
 
-    Column(
+    val visibleMeals = remember(dayMeals, selectedMealFilter) {
+        if (selectedMealFilter == null) dayMeals
+        else dayMeals.filter { it.mealType == selectedMealFilter }
+    }
+
+    val headerSubtitle = remember(selectedDate, today) {
+        when (selectedDate) {
+            today -> "Hôm nay • ${selectedDate.format(DateTimeFormatter.ofPattern("dd/MM"))}"
+            today.minusDays(1) -> "Hôm qua • ${selectedDate.format(DateTimeFormatter.ofPattern("dd/MM"))}"
+            else -> selectedDate.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        // Minimal Icon-Only Top Bar: [←]   [< Hôm nay • 30/12 >]   [⚙]
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                onClick = onBack,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.size(40.dp),
+        TransparentScreenBackdrop(style = BackdropStyle.NUTRITION)
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 1. Minimal Solar Studio Top Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Quay lại",
-                        modifier = Modifier.size(20.dp),
+                if (showBackButton) {
+                    Surface(
+                        onClick = onBack,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .pressScale(0.92f),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Quay lại",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Calorie Studio",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
                     )
+                    Text(
+                        text = headerSubtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+
+                Surface(
+                    onClick = { showSettingsDialog = true },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasAnyApiKey) EmeraldGood.copy(alpha = 0.45f) else AmberWarn.copy(alpha = 0.65f),
+                    ),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .pressScale(0.92f),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Cài đặt",
+                            tint = if (hasAnyApiKey) MaterialTheme.colorScheme.onSurface else AmberWarn,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
 
-            Box(modifier = Modifier.weight(1f)) {
-                DateSwitcherBar(
-                    selectedDate = selectedDate,
-                    canGoNext = !isToday,
-                    onPrev = { onShiftDate(-1) },
-                    onNext = { onShiftDate(1) },
-                )
-            }
-
-            Surface(
-                onClick = { showSettingsDialog = true },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(
-                    1.dp,
-                    if (hasAnyApiKey) EmeraldGood.copy(alpha = 0.45f) else AmberWarn.copy(alpha = 0.65f),
-                ),
-                modifier = Modifier.size(40.dp),
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Cài đặt",
-                        tint = if (hasAnyApiKey) MaterialTheme.colorScheme.onSurface else AmberWarn,
-                        modifier = Modifier.size(20.dp),
+                // 1. 7-Day Interactive Week Strip
+                item(key = "week_strip") {
+                    WeekCalendarStrip(
+                        selectedDate = selectedDate,
+                        today = today,
+                        loggedDateKeys = loggedDateKeys,
+                        dateKeyFormatter = dateKeyFormatter,
+                        onSelectDate = { targetDate ->
+                            val diff = ChronoUnit.DAYS.between(selectedDate, targetDate)
+                            if (diff != 0L) onShiftDate(diff)
+                        },
+                        onShiftWeek = { deltaWeeks -> onShiftDate(deltaWeeks * 7L) },
                     )
+                }
+
+                // 2. Dark Solar Studio Hero Calorie Ring HUD
+                item(key = "summary_card") {
+                    DailyNutritionSummaryCard(
+                        consumedCalories = totalCalories,
+                        consumedProtein = totalProtein,
+                        consumedCarb = totalCarb,
+                        consumedFat = totalFat,
+                        goals = goals,
+                        onEditGoals = { showSettingsDialog = true },
+                    )
+                }
+
+                // 2b. Inline Flat-Glass Scan Dock when displayed as a main bottom tab (no double floating pills!)
+                if (!showBackButton) {
+                    item(key = "inline_scan_dock") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FloatingNutritionDock(
+                                onCaptureClick = ::onScanCameraClick,
+                                onGalleryClick = {
+                                    pickImageLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onManualClick = { showManualMealDialog = true },
+                            )
+                        }
+                    }
+                }
+
+                // 3. AI Analysis Status Card (Analyzing / Error / Editable Ready Result)
+                item(key = "analysis_panel") {
+                    AnimatedVisibility(
+                        visible = analysisState !is FoodAnalysisUiState.Idle,
+                        enter = expandVertically(tween(240)) + fadeIn(tween(200)),
+                        exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
+                    ) {
+                        when (analysisState) {
+                            is FoodAnalysisUiState.Analyzing -> {
+                                AnalyzingCard(state = analysisState)
+                            }
+
+                            is FoodAnalysisUiState.Error -> {
+                                AnalysisErrorCard(
+                                    state = analysisState,
+                                    onRetry = onRetryAnalysis,
+                                    onOpenSettings = { showSettingsDialog = true },
+                                    onDismiss = onClearAnalysis,
+                                )
+                            }
+
+                            is FoodAnalysisUiState.Ready -> {
+                                AnalyzedMealReviewCard(
+                                    state = analysisState,
+                                    onTitleChange = onUpdatePendingTitle,
+                                    onMealTypeChange = onUpdatePendingType,
+                                    onScaleItem = { item, newGrams ->
+                                        onUpdateDetectedItem(item.scaledToGrams(newGrams))
+                                    },
+                                    onEditItem = { editingDetectedItem = it },
+                                    onRemoveItem = onRemoveDetectedItem,
+                                    onAddExtraItem = { addingExtraDetectedItem = true },
+                                    onSaveMeal = {
+                                        onSavePendingMeal()
+                                        Toast.makeText(
+                                            context,
+                                            "Đã lưu bữa ăn vào nhật ký!",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    },
+                                    onCancel = onClearAnalysis,
+                                )
+                            }
+
+                            FoodAnalysisUiState.Idle -> Unit
+                        }
+                    }
+                }
+
+                // 4. Meal Log Header + Quick MealType Filter Pills
+                item(key = "meals_header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Nhật ký bữa ăn (${dayMeals.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text(
+                                text = "$totalCalories kcal",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = CoralPrimary,
+                            )
+                        }
+
+                        if (dayMeals.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                MealFilterChip(
+                                    label = "Tất cả",
+                                    selected = selectedMealFilter == null,
+                                    onClick = { selectedMealFilter = null },
+                                )
+                                MealType.entries.forEach { type ->
+                                    val count = dayMeals.count { it.mealType == type }
+                                    if (count > 0) {
+                                        MealFilterChip(
+                                            label = "${type.labelVi} ($count)",
+                                            selected = selectedMealFilter == type,
+                                            onClick = {
+                                                selectedMealFilter = if (selectedMealFilter == type) null else type
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (visibleMeals.isEmpty()) {
+                    item(key = "empty_meals") {
+                        EmptyMealsCard(onCaptureClick = ::onScanCameraClick)
+                    }
+                } else {
+                    items(visibleMeals, key = { "meal_${it.id}" }) { meal ->
+                        SavedMealCard(
+                            meal = meal,
+                            onDeleteClick = { pendingDeleteMeal = meal },
+                        )
+                    }
                 }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // 1. Daily Calories & Macros Summary Card
-            item(key = "summary_card") {
-                DailyNutritionSummaryCard(
-                    consumedCalories = totalCalories,
-                    consumedProtein = totalProtein,
-                    consumedCarb = totalCarb,
-                    consumedFat = totalFat,
-                    goals = goals,
-                    onEditGoals = { showSettingsDialog = true },
-                )
-            }
-
-            // 3. Scan / Pick / Manual actions
-            item(key = "action_buttons") {
-                ScanActionStrip(
-                    onCaptureClick = ::onScanCameraClick,
-                    onGalleryClick = {
-                        pickImageLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    onManualClick = { showManualMealDialog = true },
-                )
-            }
-
-            // 4. AI Analysis Status Card (Analyzing / Error / Editable Ready Result)
-            item(key = "analysis_panel") {
-                AnimatedVisibility(
-                    visible = analysisState !is FoodAnalysisUiState.Idle,
-                    enter = expandVertically(tween(240)) + fadeIn(tween(200)),
-                    exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
-                ) {
-                    when (analysisState) {
-                        is FoodAnalysisUiState.Analyzing -> {
-                            AnalyzingCard(state = analysisState)
-                        }
-
-                        is FoodAnalysisUiState.Error -> {
-                            AnalysisErrorCard(
-                                state = analysisState,
-                                onRetry = onRetryAnalysis,
-                                onOpenSettings = { showSettingsDialog = true },
-                                onDismiss = onClearAnalysis,
-                            )
-                        }
-
-                        is FoodAnalysisUiState.Ready -> {
-                            AnalyzedMealReviewCard(
-                                state = analysisState,
-                                onTitleChange = onUpdatePendingTitle,
-                                onMealTypeChange = onUpdatePendingType,
-                                onScaleItem = { item, newGrams ->
-                                    onUpdateDetectedItem(item.scaledToGrams(newGrams))
-                                },
-                                onEditItem = { editingDetectedItem = it },
-                                onRemoveItem = onRemoveDetectedItem,
-                                onAddExtraItem = { addingExtraDetectedItem = true },
-                                onSaveMeal = {
-                                    onSavePendingMeal()
-                                    Toast.makeText(
-                                        context,
-                                        "Đã lưu bữa ăn vào nhật ký!",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                },
-                                onCancel = onClearAnalysis,
-                            )
-                        }
-
-                        FoodAnalysisUiState.Idle -> Unit
-                    }
-                }
-            }
-
-            // 5. Daily meal logs header
-            item(key = "meals_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Nhật ký bữa ăn (${dayMeals.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+        // 5. Floating Bottom Camera Dock only when opened as a standalone pushed route
+        if (showBackButton) {
+            FloatingNutritionDock(
+                onCaptureClick = ::onScanCameraClick,
+                onGalleryClick = {
+                    pickImageLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
-                    Text(
-                        text = "$totalCalories kcal",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = CoralPrimary,
-                    )
-                }
-            }
-
-            if (dayMeals.isEmpty()) {
-                item(key = "empty_meals") {
-                    EmptyMealsCard(onCaptureClick = ::onScanCameraClick)
-                }
-            } else {
-                MealType.entries.forEach { mealType ->
-                    val grouped = dayMeals.filter { it.mealType == mealType }
-                    if (grouped.isNotEmpty()) {
-                        item(key = "group_${mealType.dbValue}") {
-                            val groupCalories = grouped.sumOf { it.totalCalories }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 4.dp, end = 4.dp, top = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = mealType.labelVi,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = "$groupCalories kcal",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        items(grouped, key = { "meal_${it.id}" }) { meal ->
-                            SavedMealCard(
-                                meal = meal,
-                                onDeleteClick = { pendingDeleteMeal = meal },
-                            )
-                        }
-                    }
-                }
-            }
+                },
+                onManualClick = { showManualMealDialog = true },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            )
         }
     }
 
@@ -542,50 +645,129 @@ fun NutritionScreen(
 }
 
 @Composable
-private fun DateSwitcherBar(
+private fun WeekCalendarStrip(
     selectedDate: LocalDate,
-    canGoNext: Boolean,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
+    today: LocalDate,
+    loggedDateKeys: Set<String>,
+    dateKeyFormatter: DateTimeFormatter,
+    onSelectDate: (LocalDate) -> Unit,
+    onShiftWeek: (Long) -> Unit,
 ) {
-    val label = remember(selectedDate) {
-        val today = LocalDate.now()
-        when (selectedDate) {
-            today -> "Hôm nay • ${selectedDate.format(DateTimeFormatter.ofPattern("dd/MM"))}"
-            today.minusDays(1) -> "Hôm qua • ${selectedDate.format(DateTimeFormatter.ofPattern("dd/MM"))}"
-            else -> selectedDate.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-        }
+    val weekStart = remember(selectedDate) {
+        selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     }
+    val days = remember(weekStart) { (0L..6L).map { weekStart.plusDays(it) } }
+    val dayLabels = remember { listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN") }
+    val canGoNextWeek = weekStart.plusDays(7) <= today
 
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .padding(horizontal = 6.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            IconButton(onClick = onPrev) {
-                Icon(Icons.Rounded.ChevronLeft, contentDescription = "Ngày trước")
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            IconButton(onClick = onNext, enabled = canGoNext) {
+            IconButton(
+                onClick = { onShiftWeek(-1) },
+                modifier = Modifier.size(30.dp),
+            ) {
                 Icon(
-                    Icons.Rounded.ChevronRight,
-                    contentDescription = "Ngày sau",
-                    tint = if (canGoNext) {
+                    imageVector = Icons.Rounded.ChevronLeft,
+                    contentDescription = "Tuần trước",
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                days.forEachIndexed { idx, day ->
+                    val isSelected = day == selectedDate
+                    val isFuture = day.isAfter(today)
+                    val isToday = day == today
+                    val hasMeals = remember(day, loggedDateKeys) {
+                        day.format(dateKeyFormatter) in loggedDateKeys
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 2.dp)
+                            .pressScale(0.92f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .then(
+                                if (isSelected) Modifier.background(FlatAccentFill)
+                                else if (isToday) Modifier.background(CoralPrimary.copy(alpha = 0.12f))
+                                else Modifier
+                            )
+                            .clickable(enabled = !isFuture) { onSelectDate(day) }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = dayLabels[idx],
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = when {
+                                    isSelected -> Color.White.copy(alpha = 0.88f)
+                                    isFuture -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                            Text(
+                                text = "${day.dayOfMonth}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = when {
+                                    isSelected -> Color.White
+                                    isFuture -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                    isToday -> CoralPrimary
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            hasMeals && isSelected -> Color.White
+                                            hasMeals -> CoralPrimary
+                                            else -> Color.Transparent
+                                        }
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = { onShiftWeek(1) },
+                enabled = canGoNextWeek,
+                modifier = Modifier.size(30.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Tuần sau",
+                    tint = if (canGoNextWeek) {
                         MaterialTheme.colorScheme.onSurface
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
                     },
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
@@ -605,129 +787,189 @@ private fun DailyNutritionSummaryCard(
     val rawProgress = (consumedCalories.toFloat() / safeGoal.toFloat()).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = rawProgress,
-        animationSpec = tween(420),
+        animationSpec = tween(480),
         label = "calProgress",
     )
     val remaining = goals.calories - consumedCalories
     val isOver = remaining < 0
+    val ringColor = if (isOver) Color(0xFFEF4444) else CoralPrimary
 
-    Surface(
-        shape = NutritionCardShape,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-        modifier = Modifier.fillMaxWidth(),
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(NutritionCardShape)
+            .drawWithCache {
+                val bg = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF0E131F),
+                        Color(0xFF192338),
+                        Color(0xFF23324D),
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height),
+                )
+                val glow = Brush.radialGradient(
+                    colors = listOf(CoralPrimary.copy(alpha = 0.32f), Color.Transparent),
+                    center = Offset(size.width * 0.9f, size.height * 0.18f),
+                    radius = size.width * 0.58f,
+                )
+                onDrawBehind {
+                    drawRect(brush = bg)
+                    drawRect(brush = glow)
+                }
+            }
+            .padding(18.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            // Left: Interactive Animated Calorie Ring (tap to edit goals)
+            Box(
+                modifier = Modifier
+                    .size(116.dp)
+                    .pressScale(0.95f)
+                    .clip(CircleShape)
+                    .clickable(onClick = onEditGoals),
+                contentAlignment = Alignment.Center,
             ) {
-                Column {
-                    Text(
-                        text = "Năng lượng hôm nay",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 10.dp.toPx()
+                    val pad = strokePx / 2f + 2.dp.toPx()
+                    val arcSize = Size(size.width - pad * 2f, size.height - pad * 2f)
+                    val topLeft = Offset(pad, pad)
+
+                    drawArc(
+                        color = Color.White.copy(alpha = 0.14f),
+                        startAngle = 135f,
+                        sweepAngle = 270f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
                     )
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "$consumedCalories",
-                            fontSize = 34.sp,
-                            fontWeight = FontWeight.Black,
-                            color = if (isOver) MaterialTheme.colorScheme.error else CoralPrimary,
-                        )
-                        Text(
-                            text = "/ ${goals.calories} kcal",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 5.dp),
+                    if (animatedProgress > 0.005f) {
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                colors = if (isOver) {
+                                    listOf(Color(0xFFF97316), Color(0xFFEF4444), Color(0xFFF97316))
+                                } else {
+                                    listOf(SolarOrangeLight, CoralPrimary, SolarOrangeLight)
+                                },
+                            ),
+                            startAngle = 135f,
+                            sweepAngle = 270f * animatedProgress,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round),
                         )
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isOver) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        CoralPrimary.copy(alpha = 0.16f)
-                    },
-                    modifier = Modifier.clickable(onClick = onEditGoals),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.End,
-                    ) {
-                        Text(
-                            text = if (isOver) "Vượt mục tiêu" else "Còn lại",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isOver) MaterialTheme.colorScheme.onErrorContainer else CoralDark,
-                        )
-                        Text(
-                            text = "${kotlin.math.abs(remaining)} kcal",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isOver) MaterialTheme.colorScheme.onErrorContainer else CoralPrimary,
-                        )
-                    }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "${kotlin.math.abs(remaining)}",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = if (isOver) "Vượt kcal" else "Còn lại",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isOver) Color(0xFFFCA5A5) else SolarAccentTint,
+                    )
                 }
             }
 
-            LinearProgressIndicator(
-                progress = { animatedProgress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(50)),
-                color = if (isOver) MaterialTheme.colorScheme.error else CoralPrimary,
-                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                strokeCap = StrokeCap.Round,
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            // Right: Consumed Headline + 3 Glowing Macro Bars
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                MacroProgressColumn(
-                    label = "Protein",
-                    current = consumedProtein,
-                    goal = goals.proteinG,
-                    color = ProteinColor,
-                    modifier = Modifier.weight(1f),
-                )
-                MacroProgressColumn(
-                    label = "Carb",
-                    current = consumedCarb,
-                    goal = goals.carbG,
-                    color = CarbColor,
-                    modifier = Modifier.weight(1f),
-                )
-                MacroProgressColumn(
-                    label = "Fat",
-                    current = consumedFat,
-                    goal = goals.fatG,
-                    color = FatColor,
-                    modifier = Modifier.weight(1f),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text(
+                            text = "ĐÃ NẠP HÔM NAY",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 9.sp,
+                            letterSpacing = 1.1.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SolarAccentTint,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "$consumedCalories",
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "/ ${goals.calories} kcal",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.65f),
+                                modifier = Modifier.padding(bottom = 3.dp),
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onEditGoals,
+                        shape = NutritionPillShape,
+                        color = ringColor.copy(alpha = 0.22f),
+                        modifier = Modifier.pressScale(0.92f),
+                    ) {
+                        Text(
+                            text = "${(rawProgress * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    DarkMacroRow(
+                        label = "Protein",
+                        current = consumedProtein,
+                        goal = goals.proteinG,
+                        color = ProteinColor,
+                    )
+                    DarkMacroRow(
+                        label = "Carb",
+                        current = consumedCarb,
+                        goal = goals.carbG,
+                        color = CarbColor,
+                    )
+                    DarkMacroRow(
+                        label = "Fat",
+                        current = consumedFat,
+                        goal = goals.fatG,
+                        color = FatColor,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun MacroProgressColumn(
+private fun DarkMacroRow(
     label: String,
     current: Double,
     goal: Int,
     color: Color,
-    modifier: Modifier = Modifier,
 ) {
     val safeGoal = goal.coerceAtLeast(1)
     val progress by animateFloatAsState(
@@ -735,96 +977,156 @@ private fun MacroProgressColumn(
         animationSpec = tween(420),
         label = "macro_$label",
     )
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
+                color = Color.White.copy(alpha = 0.72f),
+            )
+            Text(
+                text = "${current.roundToInt()} / ${goal}g",
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(5.dp)
+                .clip(NutritionPillShape)
+                .background(Color.White.copy(alpha = 0.14f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress)
+                    .height(5.dp)
+                    .clip(NutritionPillShape)
+                    .background(color),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MealFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = NutritionPillShape,
+        color = if (selected) CoralPrimary else MaterialTheme.colorScheme.surfaceVariant,
+        border = if (selected) null else BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+        ),
+        modifier = Modifier.pressScale(0.94f),
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = "${current.roundToInt()}/${goal}g",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-        )
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(50)),
-            color = color,
-            trackColor = color.copy(alpha = 0.16f),
-            strokeCap = StrokeCap.Round,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
         )
     }
 }
 
 @Composable
-private fun ScanActionStrip(
+private fun FloatingNutritionDock(
     onCaptureClick: () -> Unit,
     onGalleryClick: () -> Unit,
     onManualClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .weight(1.35f)
-                .height(52.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(
-                    Brush.linearGradient(colors = listOf(Color(0xFFFF8A2B), CoralPrimary, CoralDark))
-                )
-                .clickable(onClick = onCaptureClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.CameraAlt,
-                contentDescription = "Chụp ảnh AI",
-                tint = Color.White,
-                modifier = Modifier.size(24.dp),
-            )
-        }
+    val isDark = isSystemInDarkTheme()
+    val dockBg = if (isDark) DarkGlassDockBg else LightGlassDockBg
+    val dockBorder = if (isDark) DarkGlassDockBorder else LightGlassDockBorder
+    val sideButtonFill = if (isDark) Color(0x22FFFFFF) else Color(0x100F172A)
 
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(dockBg)
+            .border(BorderStroke(0.85.dp, dockBorder), CircleShape)
+            .padding(horizontal = 7.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        // Left: Gallery Picker
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+            onClick = onGalleryClick,
+            shape = CircleShape,
+            color = sideButtonFill,
             modifier = Modifier
-                .weight(1f)
-                .height(52.dp)
-                .clickable(onClick = onGalleryClick),
+                .size(42.dp)
+                .pressScale(0.92f),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.PhotoLibrary,
                     contentDescription = "Chọn từ thư viện",
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
         }
 
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        // Center: Flat Glass Coral AI Camera Pill
+        Box(
             modifier = Modifier
-                .weight(0.75f)
-                .height(52.dp)
-                .clickable(onClick = onManualClick),
+                .height(42.dp)
+                .pressScale(0.95f)
+                .clip(CircleShape)
+                .background(FlatAccentFill)
+                .border(BorderStroke(0.75.dp, AccentGlassRim), CircleShape)
+                .clickable(onClick = onCaptureClick)
+                .padding(horizontal = 20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CameraAlt,
+                    contentDescription = "Quét ảnh AI",
+                    tint = Color.White,
+                    modifier = Modifier.size(19.dp),
+                )
+                Text(
+                    text = "Quét ảnh AI",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+            }
+        }
+
+        // Right: Quick Manual Entry
+        Surface(
+            onClick = onManualClick,
+            shape = CircleShape,
+            color = sideButtonFill,
+            modifier = Modifier
+                .size(42.dp)
+                .pressScale(0.92f),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = "Nhập tay",
                     tint = CoralPrimary,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(21.dp),
                 )
             }
         }
@@ -997,27 +1299,40 @@ private fun AnalyzedMealReviewCard(
                             .clip(RoundedCornerShape(14.dp)),
                     )
                 }
-                OutlinedTextField(
-                    value = state.mealTitle,
-                    onValueChange = onTitleChange,
-                    placeholder = { Text("Tên bữa ăn") },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = CoralPrimary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        cursorColor = CoralPrimary,
-                    ),
-                    modifier = Modifier.weight(1f),
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 2.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (state.mealTitle.isEmpty()) {
+                        Text(
+                            text = "Tên bữa ăn...",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            maxLines = 1,
+                        )
+                    }
+                    BasicTextField(
+                        value = state.mealTitle,
+                        onValueChange = onTitleChange,
+                        maxLines = 2,
+                        cursorBrush = SolidColor(CoralPrimary),
+                        textStyle = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Surface(
                     onClick = onCancel,
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier
+                        .size(34.dp)
+                        .pressScale(0.92f),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -1155,7 +1470,7 @@ private fun AnalyzedMealReviewCard(
                         .clip(RoundedCornerShape(14.dp))
                         .background(
                             if (state.items.isNotEmpty()) {
-                                Brush.linearGradient(listOf(Color(0xFFFF8A2B), CoralPrimary, CoralDark))
+                                Brush.linearGradient(listOf(SolarOrangeLight, CoralPrimary, CoralDark))
                             } else {
                                 Brush.linearGradient(
                                     listOf(
@@ -1270,11 +1585,12 @@ private fun DetectedItemRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Surface(
+                        onClick = { onScale((item.portionGrams - 25.0).coerceAtLeast(10.0)) },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surface,
                         modifier = Modifier
                             .size(28.dp)
-                            .clickable { onScale((item.portionGrams - 25.0).coerceAtLeast(10.0)) },
+                            .pressScale(0.9f),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.Rounded.Remove, contentDescription = "Giảm 25g", modifier = Modifier.size(16.dp))
@@ -1287,11 +1603,12 @@ private fun DetectedItemRow(
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                     Surface(
+                        onClick = { onScale(item.portionGrams + 25.0) },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surface,
                         modifier = Modifier
                             .size(28.dp)
-                            .clickable { onScale(item.portionGrams + 25.0) },
+                            .pressScale(0.9f),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.Rounded.Add, contentDescription = "Tăng 25g", modifier = Modifier.size(16.dp))
@@ -1347,49 +1664,73 @@ private fun SavedMealCard(
                         contentDescription = meal.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(14.dp)),
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(16.dp)),
                     )
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CoralPrimary.copy(alpha = 0.16f)),
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(CoralPrimary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Restaurant,
                             contentDescription = null,
                             tint = CoralPrimary,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(26.dp),
                         )
                     }
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = meal.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "$timeText • P ${meal.totalProteinG.roundToInt()}g • C ${meal.totalCarbG.roundToInt()}g • F ${meal.totalFatG.roundToInt()}g",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = meal.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = "${meal.mealType.labelVi} • $timeText",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    // Colored mini macro pills
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        MiniMacroPill("P ${meal.totalProteinG.roundToInt()}g", ProteinColor)
+                        MiniMacroPill("C ${meal.totalCarbG.roundToInt()}g", CarbColor)
+                        MiniMacroPill("F ${meal.totalFatG.roundToInt()}g", FatColor)
+                    }
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
                         text = "${meal.totalCalories}",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Black,
                         color = CoralPrimary,
                     )
                     Text(
                         text = "kcal",
                         style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1433,14 +1774,35 @@ private fun SavedMealCard(
 }
 
 @Composable
+private fun MiniMacroPill(
+    text: String,
+    color: Color,
+) {
+    Surface(
+        shape = NutritionPillShape,
+        color = color.copy(alpha = 0.14f),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = color,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
 private fun EmptyMealsCard(onCaptureClick: () -> Unit) {
     Surface(
+        onClick = onCaptureClick,
         shape = NutritionCardShape,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onCaptureClick),
+            .pressScale(0.98f),
     ) {
         Column(
             modifier = Modifier
@@ -1490,6 +1852,8 @@ private fun NutritionSettingsDialog(
     onSave: (NutritionGoals, String, String) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Mục tiêu, 1 = Gemini AI
     var calText by remember { mutableStateOf(currentGoals.calories.toString()) }
     var proteinText by remember { mutableStateOf(currentGoals.proteinG.toString()) }
     var carbText by remember { mutableStateOf(currentGoals.carbG.toString()) }
@@ -1498,9 +1862,16 @@ private fun NutritionSettingsDialog(
     var modelText by remember { mutableStateOf(currentModel) }
     var showKey by remember { mutableStateOf(false) }
 
+    fun smoothDismiss() {
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onDismiss()
+        }
+    }
+
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = CoralPrimary,
-        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
         focusedLabelColor = CoralPrimary,
         cursorColor = CoralPrimary,
         focusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -1519,11 +1890,10 @@ private fun NutritionSettingsDialog(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Sheet Header
+            // 1. Compact Header (non-scrollable so downward drag ALWAYS dismisses cleanly!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1535,73 +1905,102 @@ private fun NutritionSettingsDialog(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                Brush.linearGradient(listOf(Color(0xFFFF9338), CoralPrimary, CoralDark))
-                            ),
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(CoralPrimary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Settings,
                             contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
+                            tint = CoralPrimary,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
-                    Column {
-                        Text(
-                            text = "Cài đặt dinh dưỡng & AI",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                        Text(
-                            text = "Mục tiêu, Gemini API Key & Model",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = "Cài đặt dinh dưỡng & AI",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Đóng")
+
+                Surface(
+                    onClick = ::smoothDismiss,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .pressScale(0.92f),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Đóng",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
 
-            // Section 1: Daily Goals Card
-            Surface(
-                shape = NutritionSubCardShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth(),
+            // 2. Clean 2-Tab Flat Segmented Switcher (keeps sheet super compact & zero scroll conflict)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "MỤC TIÊU HẰNG NGÀY",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = CoralPrimary,
-                        letterSpacing = 0.6.sp,
-                    )
+                val keyReady = apiKeyText.isNotBlank() || hasBundledDefaultKey
+                SettingsSegmentPill(
+                    label = "Mục tiêu",
+                    selected = activeTab == 0,
+                    onClick = { activeTab = 0 },
+                    modifier = Modifier.weight(1f),
+                )
+                SettingsSegmentPill(
+                    label = if (keyReady) "Gemini AI • Sẵn sàng" else "Gemini AI",
+                    selected = activeTab == 1,
+                    onClick = { activeTab = 1 },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // 3. Compact Tab Body
+            if (activeTab == 0) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Quick Macro Goal Presets
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        GoalPresetChip("Giảm mỡ", 1800, 150, 160, 55, Modifier.weight(1f)) { c, p, cb, f ->
+                            calText = c.toString(); proteinText = p.toString(); carbText = cb.toString(); fatText = f.toString()
+                        }
+                        GoalPresetChip("Giữ dáng", 2200, 160, 230, 70, Modifier.weight(1f)) { c, p, cb, f ->
+                            calText = c.toString(); proteinText = p.toString(); carbText = cb.toString(); fatText = f.toString()
+                        }
+                        GoalPresetChip("Tăng cơ", 2700, 180, 320, 75, Modifier.weight(1f)) { c, p, cb, f ->
+                            calText = c.toString(); proteinText = p.toString(); carbText = cb.toString(); fatText = f.toString()
+                        }
+                    }
+
                     OutlinedTextField(
                         value = calText,
                         onValueChange = { calText = it.filter(Char::isDigit) },
-                        label = { Text("Calories (kcal)") },
+                        label = { Text("Calories mục tiêu (kcal)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = fieldColors,
                         modifier = Modifier.fillMaxWidth(),
                     )
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = proteinText,
                             onValueChange = { proteinText = it.filter(Char::isDigit) },
-                            label = { Text("Protein") },
+                            label = { Text("Protein (g)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -1611,7 +2010,7 @@ private fun NutritionSettingsDialog(
                         OutlinedTextField(
                             value = carbText,
                             onValueChange = { carbText = it.filter(Char::isDigit) },
-                            label = { Text("Carb") },
+                            label = { Text("Carb (g)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -1621,7 +2020,7 @@ private fun NutritionSettingsDialog(
                         OutlinedTextField(
                             value = fatText,
                             onValueChange = { fatText = it.filter(Char::isDigit) },
-                            label = { Text("Fat") },
+                            label = { Text("Fat (g)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -1630,62 +2029,20 @@ private fun NutritionSettingsDialog(
                         )
                     }
                 }
-            }
-
-            // Section 2: Gemini API Key Card
-            Surface(
-                shape = NutritionSubCardShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "GEMINI API KEY",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = CoralPrimary,
-                            letterSpacing = 0.6.sp,
-                        )
-                        val keyReady = apiKeyText.isNotBlank() || hasBundledDefaultKey
-                        Surface(
-                            shape = CircleShape,
-                            color = if (keyReady) EmeraldGood.copy(alpha = 0.16f) else AmberWarn.copy(alpha = 0.18f),
-                        ) {
-                            Text(
-                                text = if (keyReady) "Đã có key" else "Chưa nhập",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (keyReady) EmeraldGood else AmberWarn,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = if (hasBundledDefaultKey && apiKeyText.isBlank()) {
-                            "Đang dùng key mặc định khi build. Dán key mới bên dưới nếu muốn ghi đè."
-                        } else {
-                            "Lấy key miễn phí tại aistudio.google.com. Key chỉ lưu cục bộ trên máy bạn."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = apiKeyText,
                         onValueChange = { apiKeyText = it },
-                        label = { Text("API Key") },
+                        label = { Text("Gemini API Key") },
+                        placeholder = {
+                            Text(
+                                if (hasBundledDefaultKey) "Đang dùng key mặc định (dán để ghi đè)"
+                                else "Lấy miễn phí tại aistudio.google.com",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = fieldColors,
@@ -1704,69 +2061,52 @@ private fun NutritionSettingsDialog(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                }
-            }
 
-            // Section 3: Gemini Model Picker & Live Fetch Card
-            Surface(
-                shape = NutritionSubCardShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "MODEL AI (GOOGLE GEMINI)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = CoralPrimary,
-                        letterSpacing = 0.6.sp,
-                    )
-
-                    OutlinedTextField(
-                        value = modelText,
-                        onValueChange = { modelText = it },
-                        label = { Text("Model đang dùng") },
-                        placeholder = { Text(NutritionPreferences.DEFAULT_MODEL) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = fieldColors,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    OutlinedButton(
-                        onClick = { onFetchModels(apiKeyText) },
-                        enabled = modelsState !is GeminiModelsUiState.Loading,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.65f)),
-                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (modelsState is GeminiModelsUiState.Loading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = CoralPrimary,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Đang tải từ Google...", color = CoralPrimary, fontWeight = FontWeight.Bold)
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.CloudDownload,
-                                contentDescription = null,
-                                tint = CoralPrimary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Tải danh sách model từ Google",
-                                color = CoralPrimary,
-                                fontWeight = FontWeight.Bold,
-                            )
+                        OutlinedTextField(
+                            value = modelText,
+                            onValueChange = { modelText = it },
+                            label = { Text("Model Gemini") },
+                            placeholder = { Text(NutritionPreferences.DEFAULT_MODEL) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            modifier = Modifier.weight(1f),
+                        )
+
+                        Surface(
+                            onClick = { onFetchModels(apiKeyText) },
+                            enabled = modelsState !is GeminiModelsUiState.Loading,
+                            shape = RoundedCornerShape(14.dp),
+                            color = CoralPrimary.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .height(54.dp)
+                                .pressScale(0.94f),
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (modelsState is GeminiModelsUiState.Loading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = CoralPrimary,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CloudDownload,
+                                        contentDescription = "Tải danh sách model",
+                                        tint = CoralPrimary,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1781,12 +2121,17 @@ private fun NutritionSettingsDialog(
 
                         is GeminiModelsUiState.Loaded -> {
                             Text(
-                                text = "Tìm thấy ${modelsState.models.size} model hỗ trợ generateContent — chạm để chọn:",
+                                text = "${modelsState.models.size} model khả dụng — chạm để chọn:",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                modelsState.models.forEach { info ->
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 180.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(modelsState.models, key = { it.id }) { info ->
                                     val selected = NutritionPreferences.normalizeModelId(modelText) == info.id
                                     GeminiModelOptionRow(
                                         info = info,
@@ -1802,15 +2147,14 @@ private fun NutritionSettingsDialog(
                 }
             }
 
-            // Primary Save Button (Gradient Coral)
+            // 4. Flat Clean Save Button
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.linearGradient(listOf(Color(0xFFFF8A2B), CoralPrimary, CoralDark))
-                    )
+                    .height(48.dp)
+                    .pressScale(0.96f)
+                    .clip(CircleShape)
+                    .background(FlatAccentFill)
                     .clickable {
                         val newGoals = NutritionGoals(
                             calories = (calText.toIntOrNull() ?: currentGoals.calories).coerceIn(800, 10000),
@@ -1820,17 +2164,87 @@ private fun NutritionSettingsDialog(
                         )
                         val cleanModel = NutritionPreferences.normalizeModelId(modelText)
                             .ifEmpty { NutritionPreferences.DEFAULT_MODEL }
-                        onSave(newGoals, apiKeyText, cleanModel)
+                        scope.launch {
+                            runCatching { sheetState.hide() }
+                            onSave(newGoals, apiKeyText, cleanModel)
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "Lưu cài đặt",
                     color = Color.White,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSegmentPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) FlatAccentFill else Color.Transparent,
+        modifier = modifier
+            .height(36.dp)
+            .pressScale(0.96f),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GoalPresetChip(
+    label: String,
+    cal: Int,
+    p: Int,
+    c: Int,
+    f: Int,
+    modifier: Modifier = Modifier,
+    onApply: (Int, Int, Int, Int) -> Unit,
+) {
+    Surface(
+        onClick = { onApply(cal, p, c, f) },
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+        modifier = modifier.pressScale(0.95f),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+            Text(
+                text = "$cal kcal",
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                color = CoralPrimary,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }
@@ -1842,6 +2256,7 @@ private fun GeminiModelOptionRow(
     onClick: () -> Unit,
 ) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = if (selected) CoralPrimary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
@@ -1850,7 +2265,7 @@ private fun GeminiModelOptionRow(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .pressScale(0.97f),
     ) {
         Row(
             modifier = Modifier
@@ -1890,6 +2305,7 @@ private fun GeminiModelOptionRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EditFoodItemDialog(
     initial: DetectedFoodItem,
@@ -1897,6 +2313,8 @@ private fun EditFoodItemDialog(
     onDismiss: () -> Unit,
     onConfirm: (DetectedFoodItem) -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(initial.name) }
     var portionLabel by remember { mutableStateOf(initial.portionLabel) }
     var grams by remember { mutableStateOf(initial.portionGrams.roundToInt().toString()) }
@@ -1905,111 +2323,226 @@ private fun EditFoodItemDialog(
     var carb by remember { mutableStateOf(initial.carbG.roundToInt().toString()) }
     var fat by remember { mutableStateOf(initial.fatG.roundToInt().toString()) }
 
-    AlertDialog(
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = CoralPrimary,
+        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+        focusedLabelColor = CoralPrimary,
+        cursorColor = CoralPrimary,
+        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    )
+
+    fun smoothDismiss() {
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onDismiss()
+        }
+    }
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(title, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(start = 20.dp, end = 20.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Tên món ăn") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = portionLabel,
-                        onValueChange = { portionLabel = it },
-                        label = { Text("Đơn vị (1 tô...)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = grams,
-                        onValueChange = { grams = it.filter(Char::isDigit) },
-                        label = { Text("Gram") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(0.7f),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(CoralPrimary.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            tint = CoralPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
                     )
                 }
+
+                Surface(
+                    onClick = ::smoothDismiss,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .pressScale(0.92f),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Đóng", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Tên món ăn") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                    value = calories,
-                    onValueChange = { calories = it.filter(Char::isDigit) },
-                    label = { Text("Calories (kcal)") },
+                    value = portionLabel,
+                    onValueChange = { portionLabel = it },
+                    label = { Text("Đơn vị (1 tô...)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = grams,
+                    onValueChange = { grams = it.filter(Char::isDigit) },
+                    label = { Text("Gram") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(0.65f),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = protein,
-                        onValueChange = { protein = it.filter(Char::isDigit) },
-                        label = { Text("P (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = carb,
-                        onValueChange = { carb = it.filter(Char::isDigit) },
-                        label = { Text("C (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = fat,
-                        onValueChange = { fat = it.filter(Char::isDigit) },
-                        label = { Text("F (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
+            }
+
+            OutlinedTextField(
+                value = calories,
+                onValueChange = { calories = it.filter(Char::isDigit) },
+                label = { Text("Calories (kcal)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = protein,
+                    onValueChange = { protein = it.filter(Char::isDigit) },
+                    label = { Text("Protein (g)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = carb,
+                    onValueChange = { carb = it.filter(Char::isDigit) },
+                    label = { Text("Carb (g)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = fat,
+                    onValueChange = { fat = it.filter(Char::isDigit) },
+                    label = { Text("Fat (g)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    onClick = ::smoothDismiss,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .pressScale(0.95f),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("Huỷ", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                val canSave = name.isNotBlank()
+                Box(
+                    modifier = Modifier
+                        .weight(1.5f)
+                        .height(46.dp)
+                        .pressScale(0.95f)
+                        .clip(CircleShape)
+                        .background(if (canSave) FlatAccentFill else MaterialTheme.colorScheme.outline)
+                        .clickable(enabled = canSave) {
+                            val g = (grams.toDoubleOrNull() ?: 100.0).coerceAtLeast(1.0)
+                            val k = (calories.toIntOrNull() ?: 0).coerceAtLeast(0)
+                            val p = (protein.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                            val c = (carb.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                            val f = (fat.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                            scope.launch {
+                                runCatching { sheetState.hide() }
+                                onConfirm(
+                                    initial.copy(
+                                        name = name.trim(),
+                                        portionLabel = portionLabel.trim().ifEmpty { "1 phần" },
+                                        portionGrams = g,
+                                        calories = k,
+                                        proteinG = p,
+                                        carbG = c,
+                                        fatG = f,
+                                        baseGrams = g,
+                                        baseCalories = k,
+                                        baseProteinG = p,
+                                        baseCarbG = c,
+                                        baseFatG = f,
+                                    )
+                                )
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Xong",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
                     )
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                enabled = name.isNotBlank(),
-                onClick = {
-                    val g = (grams.toDoubleOrNull() ?: 100.0).coerceAtLeast(1.0)
-                    val k = (calories.toIntOrNull() ?: 0).coerceAtLeast(0)
-                    val p = (protein.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
-                    val c = (carb.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
-                    val f = (fat.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
-                    onConfirm(
-                        initial.copy(
-                            name = name.trim(),
-                            portionLabel = portionLabel.trim().ifEmpty { "1 phần" },
-                            portionGrams = g,
-                            calories = k,
-                            proteinG = p,
-                            carbG = c,
-                            fatG = f,
-                            baseGrams = g,
-                            baseCalories = k,
-                            baseProteinG = p,
-                            baseCarbG = c,
-                            baseFatG = f,
-                        )
-                    )
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = CoralPrimary),
-            ) {
-                Text("Xong", color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Huỷ") }
-        },
-    )
+        }
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ManualMealDialog(
     defaultMealType: MealType,
@@ -2025,6 +2558,8 @@ private fun ManualMealDialog(
         fatG: Double,
     ) -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf("") }
     var mealType by remember { mutableStateOf(defaultMealType) }
     var grams by remember { mutableStateOf("200") }
@@ -2033,105 +2568,217 @@ private fun ManualMealDialog(
     var carb by remember { mutableStateOf("0") }
     var fat by remember { mutableStateOf("0") }
 
-    AlertDialog(
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = CoralPrimary,
+        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+        focusedLabelColor = CoralPrimary,
+        cursorColor = CoralPrimary,
+        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    )
+
+    fun smoothDismiss() {
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onDismiss()
+        }
+    }
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Thêm bữa ăn thủ công", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(start = 20.dp, end = 20.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Tên món / bữa ăn") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    MealType.entries.forEach { type ->
-                        FilterChip(
-                            selected = mealType == type,
-                            onClick = { mealType = type },
-                            label = { Text(type.labelVi, fontSize = 12.sp) },
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(CoralPrimary.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Restaurant,
+                            contentDescription = null,
+                            tint = CoralPrimary,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = calories,
-                        onValueChange = { calories = it.filter(Char::isDigit) },
-                        label = { Text("Calories (kcal)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = grams,
-                        onValueChange = { grams = it.filter(Char::isDigit) },
-                        label = { Text("Gram") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(0.7f),
+                    Text(
+                        text = "Thêm bữa ăn thủ công",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = protein,
-                        onValueChange = { protein = it.filter(Char::isDigit) },
-                        label = { Text("P (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = carb,
-                        onValueChange = { carb = it.filter(Char::isDigit) },
-                        label = { Text("C (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = fat,
-                        onValueChange = { fat = it.filter(Char::isDigit) },
-                        label = { Text("F (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
+
+                Surface(
+                    onClick = ::smoothDismiss,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .pressScale(0.92f),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Đóng", modifier = Modifier.size(18.dp))
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                enabled = title.isNotBlank() && (calories.toIntOrNull() ?: 0) >= 0,
-                onClick = {
-                    onSave(
-                        title.trim(),
-                        mealType,
-                        title.trim(),
-                        (grams.toDoubleOrNull() ?: 200.0).coerceAtLeast(1.0),
-                        (calories.toIntOrNull() ?: 0).coerceAtLeast(0),
-                        (protein.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-                        (carb.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-                        (fat.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-                    )
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = CoralPrimary),
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Tên món / bữa ăn") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("Lưu", color = Color.White)
+                MealType.entries.forEach { type ->
+                    MealFilterChip(
+                        label = type.labelVi,
+                        selected = mealType == type,
+                        onClick = { mealType = type },
+                    )
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Huỷ") }
-        },
-    )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = calories,
+                    onValueChange = { calories = it.filter(Char::isDigit) },
+                    label = { Text("Calories (kcal)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = grams,
+                    onValueChange = { grams = it.filter(Char::isDigit) },
+                    label = { Text("Gram") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(0.65f),
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = protein,
+                    onValueChange = { protein = it.filter(Char::isDigit) },
+                    label = { Text("Protein (g)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = carb,
+                    onValueChange = { carb = it.filter(Char::isDigit) },
+                    label = { Text("Carb (g)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = fat,
+                    onValueChange = { fat = it.filter(Char::isDigit) },
+                    label = { Text("Fat (g)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    onClick = ::smoothDismiss,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .pressScale(0.95f),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("Huỷ", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                val canSave = title.isNotBlank() && (calories.toIntOrNull() ?: 0) >= 0
+                Box(
+                    modifier = Modifier
+                        .weight(1.5f)
+                        .height(46.dp)
+                        .pressScale(0.95f)
+                        .clip(CircleShape)
+                        .background(if (canSave) FlatAccentFill else MaterialTheme.colorScheme.outline)
+                        .clickable(enabled = canSave) {
+                            scope.launch {
+                                runCatching { sheetState.hide() }
+                                onSave(
+                                    title.trim(),
+                                    mealType,
+                                    title.trim(),
+                                    (grams.toDoubleOrNull() ?: 200.0).coerceAtLeast(1.0),
+                                    (calories.toIntOrNull() ?: 0).coerceAtLeast(0),
+                                    (protein.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                                    (carb.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                                    (fat.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                                )
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Lưu bữa ăn",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+            }
+        }
+    }
 }
 
 private fun createTempFoodImageUri(context: Context): Uri? {

@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Crisp dark circular pill badge -->
+    <path
+        android:fillColor="#E6141824"
+        android:pathData="M12,1A11,11 0,1 1,1 12,11 11,0 0,1 12,1Z" />
+    <!-- Sleek horizontal right-pointing chevron arrow aligned straight along the track -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.2,7.2L17.4,12L8.2,16.8L10.3,12Z" />
+</vector>
