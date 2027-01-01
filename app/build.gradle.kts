@@ -31,8 +31,8 @@ android {
         applicationId = "com.lyang.fitness"
         minSdk = 31
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
 
         buildConfigField("String", "GIT_SHA", "\"$currentGitSha\"")
         buildConfigField("String", "GITHUB_REPO", "\"luongnghia6799/LyangFitness\"")
