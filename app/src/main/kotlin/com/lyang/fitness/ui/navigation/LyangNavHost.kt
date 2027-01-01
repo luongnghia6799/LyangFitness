@@ -1,9 +1,9 @@
 package com.lyang.fitness.ui.navigation
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -14,10 +14,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -41,8 +40,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -52,11 +49,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -152,23 +149,11 @@ private fun BottomTab.solarIcon(): SolarDuotoneVector = when (this) {
 @Composable
 fun LyangNavHost(viewModel: FitnessViewModel) {
     val navController = rememberNavController()
-    val scope = rememberCoroutineScope()
+    var selectedTab by rememberSaveable { mutableIntStateOf(BottomTab.WORKOUT.pageIndex) }
 
-    // HorizontalPager holds all 5 main tabs for silky 1:1 swipe & zero-recomposition tab slides
-    val pagerState = rememberPagerState(
-        initialPage = BottomTab.WORKOUT.pageIndex,
-        pageCount = { BottomTab.entries.size },
-    )
-
-    fun animateToTab(tab: BottomTab) {
-        scope.launch {
-            pagerState.animateScrollToPage(
-                page = tab.pageIndex,
-                animationSpec = spring(
-                    dampingRatio = 0.88f,
-                    stiffness = 420f,
-                ),
-            )
+    fun selectTab(tab: BottomTab) {
+        if (selectedTab != tab.pageIndex) {
+            selectedTab = tab.pageIndex
         }
     }
 
@@ -186,51 +171,43 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                 startDestination = ROUTE_MAIN_PAGER,
                 modifier = Modifier.fillMaxSize(),
                 enterTransition = {
-                    fadeIn(animationSpec = tween(190, easing = SmoothEaseOut)) +
+                    fadeIn(tween(220, easing = FastOutSlowInEasing)) +
                         scaleIn(
-                            animationSpec = tween(220, easing = SmoothEaseOut),
-                            initialScale = 0.95f,
+                            initialScale = 0.96f,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
                         )
                 },
-                exitTransition = { ExitTransition.None },
-                popEnterTransition = { EnterTransition.None },
+                exitTransition = {
+                    fadeOut(tween(150, easing = FastOutSlowInEasing))
+                },
+                popEnterTransition = {
+                    fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                        scaleIn(
+                            initialScale = 0.98f,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        )
+                },
                 popExitTransition = {
-                    fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing)) +
+                    fadeOut(tween(180, easing = FastOutSlowInEasing)) +
                         scaleOut(
-                            animationSpec = tween(190, easing = FastOutSlowInEasing),
-                            targetScale = 0.95f,
+                            targetScale = 0.96f,
+                            animationSpec = tween(180, easing = FastOutSlowInEasing),
                         )
                 },
             ) {
-                composable(
-                    route = ROUTE_MAIN_PAGER,
-                    exitTransition = {
-                        val target = targetState.destination.route
-                        if (target == "active_workout" || target == "ai_coach" || target == "settings" || target?.startsWith("exercise_detail") == true) {
-                            slideOutHorizontally(
-                                animationSpec = tween(260, easing = SmoothEaseOut),
-                                targetOffsetX = { -it },
-                            )
-                        } else {
-                            ExitTransition.None
-                        }
-                    },
-                    popEnterTransition = {
-                        val source = initialState.destination.route
-                        if (source == "active_workout" || source == "ai_coach" || source == "settings" || source?.startsWith("exercise_detail") == true) {
-                            slideInHorizontally(
-                                animationSpec = tween(280, easing = SmoothEaseOut),
-                                initialOffsetX = { -it },
-                            )
-                        } else {
-                            EnterTransition.None
-                        }
-                    },
-                ) {
-                    HorizontalPager(
-                        state = pagerState,
-                        beyondViewportPageCount = 1,
+                composable(route = ROUTE_MAIN_PAGER) {
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                scaleIn(
+                                    initialScale = 0.965f,
+                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                ))
+                                .togetherWith(fadeOut(tween(130, easing = FastOutSlowInEasing)))
+                        },
                         modifier = Modifier.fillMaxSize(),
+                        label = "mainTabFadeScale",
                     ) { page ->
                         when (page) {
                             BottomTab.BODY.pageIndex -> {
@@ -252,13 +229,13 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                                     exerciseLibrary = viewModel.exerciseLibrary,
                                     preferredSex = preferredSex,
                                     isScreenActive = isMainActive &&
-                                        pagerState.currentPage == BottomTab.BODY.pageIndex,
+                                        selectedTab == BottomTab.BODY.pageIndex,
                                     onChangeSex = viewModel::setPreferredSex,
                                     onAddMetric = viewModel::addBodyMetric,
                                     onDeleteMetric = viewModel::deleteBodyMetric,
                                     todayCalories = todayCalories,
                                     calorieGoal = nutritionGoals.calories,
-                                    onOpenNutrition = { animateToTab(BottomTab.NUTRITION) },
+                                    onOpenNutrition = { selectTab(BottomTab.NUTRITION) },
                                 )
                             }
 
@@ -308,13 +285,13 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                                         navController.navigate("routine_editor/${routine.id}")
                                     },
                                     onDeleteRoutine = viewModel::deleteRoutine,
-                                    onOpenLibrary = { animateToTab(BottomTab.LIBRARY) },
+                                    onOpenLibrary = { selectTab(BottomTab.LIBRARY) },
                                     onOpenExerciseDetail = { id -> navController.navigate("exercise_detail/$id") },
-                                    onOpenBodyStats = { animateToTab(BottomTab.BODY) },
-                                    onOpenHistory = { animateToTab(BottomTab.HISTORY) },
+                                    onOpenBodyStats = { selectTab(BottomTab.BODY) },
+                                    onOpenHistory = { selectTab(BottomTab.HISTORY) },
                                     todayCalories = todayCalories,
                                     calorieGoal = nutritionGoals.calories,
-                                    onOpenNutrition = { animateToTab(BottomTab.NUTRITION) },
+                                    onOpenNutrition = { selectTab(BottomTab.NUTRITION) },
                                     onOpenAiCoach = { navController.navigate("ai_coach") },
                                     onOpenSettings = { navController.navigate("settings") },
                                 )
@@ -334,7 +311,7 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                                     onSelectExercise = { ex ->
                                         navController.navigate("exercise_detail/${ex.id}")
                                     },
-                                    onOpenLibrary = { animateToTab(BottomTab.LIBRARY) },
+                                    onOpenLibrary = { selectTab(BottomTab.LIBRARY) },
                                     onStartSmartWorkout = { routine ->
                                         viewModel.startWorkoutFromRoutine(routine)
                                         navController.navigate("active_workout")
@@ -372,7 +349,7 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                                     modelName = geminiModel,
                                     modelsState = availableGeminiModels,
                                     analysisState = foodAnalysisState,
-                                    onBack = { animateToTab(BottomTab.WORKOUT) },
+                                    onBack = { selectTab(BottomTab.WORKOUT) },
                                     onShiftDate = viewModel::shiftNutritionDate,
                                     onAnalyzePhoto = viewModel::analyzeFoodPhoto,
                                     onRetryAnalysis = viewModel::retryLastFoodAnalysis,
@@ -410,18 +387,6 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                 composable(
                     route = "exercise_detail/{exerciseId}",
                     arguments = listOf(navArgument("exerciseId") { type = NavType.StringType }),
-                    enterTransition = {
-                        slideInHorizontally(
-                            animationSpec = tween(260, easing = SmoothEaseOut),
-                            initialOffsetX = { it },
-                        )
-                    },
-                    popExitTransition = {
-                        slideOutHorizontally(
-                            animationSpec = tween(240, easing = SmoothEaseOut),
-                            targetOffsetX = { it },
-                        )
-                    },
                 ) { entry ->
                     val id = entry.arguments?.getString("exerciseId").orEmpty()
                     val exercise = remember(id) { viewModel.findExercise(id) }
@@ -445,18 +410,6 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
                 composable(
                     route = "routine_editor/{routineId}",
                     arguments = listOf(navArgument("routineId") { type = NavType.LongType }),
-                    enterTransition = {
-                        slideInVertically(
-                            animationSpec = tween(260, easing = SmoothEaseOut),
-                            initialOffsetY = { it / 6 },
-                        ) + fadeIn(tween(180, easing = SmoothEaseOut))
-                    },
-                    popExitTransition = {
-                        slideOutVertically(
-                            animationSpec = tween(200, easing = FastOutSlowInEasing),
-                            targetOffsetY = { it / 6 },
-                        ) + fadeOut(tween(150))
-                    },
                 ) { entry ->
                     val routineId = entry.arguments?.getLong("routineId") ?: 0L
                     val routines by viewModel.routines.collectAsStateWithLifecycle()
@@ -472,18 +425,6 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
 
                 composable(
                     route = "active_workout",
-                    enterTransition = {
-                        slideInHorizontally(
-                            animationSpec = tween(260, easing = SmoothEaseOut),
-                            initialOffsetX = { it },
-                        )
-                    },
-                    popExitTransition = {
-                        slideOutHorizontally(
-                            animationSpec = tween(240, easing = SmoothEaseOut),
-                            targetOffsetX = { it },
-                        )
-                    },
                 ) {
                     val current by viewModel.activeWorkout.collectAsStateWithLifecycle()
                     val catalogState by viewModel.catalogState.collectAsStateWithLifecycle()
@@ -524,30 +465,6 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
 
                 composable(
                     route = "ai_coach",
-                    enterTransition = {
-                        slideInHorizontally(
-                            animationSpec = tween(280, easing = SmoothEaseOut),
-                            initialOffsetX = { it },
-                        )
-                    },
-                    exitTransition = {
-                        slideOutHorizontally(
-                            animationSpec = tween(260, easing = SmoothEaseOut),
-                            targetOffsetX = { -it },
-                        )
-                    },
-                    popEnterTransition = {
-                        slideInHorizontally(
-                            animationSpec = tween(260, easing = SmoothEaseOut),
-                            initialOffsetX = { -it },
-                        )
-                    },
-                    popExitTransition = {
-                        slideOutHorizontally(
-                            animationSpec = tween(280, easing = SmoothEaseOut),
-                            targetOffsetX = { it },
-                        )
-                    },
                 ) {
                     val coachMessages by viewModel.coachMessages.collectAsStateWithLifecycle()
                     val coachSending by viewModel.coachSending.collectAsStateWithLifecycle()
@@ -570,18 +487,6 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
 
                 composable(
                     route = "settings",
-                    enterTransition = {
-                        slideInHorizontally(
-                            animationSpec = tween(260, easing = SmoothEaseOut),
-                            initialOffsetX = { it },
-                        )
-                    },
-                    popExitTransition = {
-                        slideOutHorizontally(
-                            animationSpec = tween(260, easing = SmoothEaseOut),
-                            targetOffsetX = { it },
-                        )
-                    },
                 ) {
                     val preferredSex by viewModel.preferredSex.collectAsStateWithLifecycle()
                     val nutritionGoals by viewModel.nutritionGoals.collectAsStateWithLifecycle()
@@ -648,9 +553,9 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
             // Isolated dock + thumbnail GL pause controller (never recomposes NavHost!)
             FloatingDockOverlay(
                 navController = navController,
-                pagerState = pagerState,
+                selectedTab = selectedTab,
                 viewModel = viewModel,
-                onSelectTab = ::animateToTab,
+                onSelectTab = ::selectTab,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -666,7 +571,7 @@ fun LyangNavHost(viewModel: FitnessViewModel) {
 @Composable
 private fun FloatingDockOverlay(
     navController: androidx.navigation.NavHostController,
-    pagerState: androidx.compose.foundation.pager.PagerState,
+    selectedTab: Int,
     viewModel: FitnessViewModel,
     onSelectTab: (BottomTab) -> Unit,
     modifier: Modifier = Modifier,
@@ -676,11 +581,10 @@ private fun FloatingDockOverlay(
     val isMainPagerActive = currentRoute == ROUTE_MAIN_PAGER || currentRoute == null
     val activeWorkout by viewModel.activeWorkout.collectAsStateWithLifecycle()
 
-    // Allow offscreen 3D thumbnail rendering only when actively viewing Library or Anatomy while idle
+    // Allow offscreen 3D thumbnail rendering only when actively viewing Library or Anatomy
     val isThumbTabIdle = isMainPagerActive &&
-        (pagerState.currentPage == BottomTab.LIBRARY.pageIndex ||
-            pagerState.currentPage == BottomTab.ANATOMY.pageIndex) &&
-        !pagerState.isScrollInProgress
+        (selectedTab == BottomTab.LIBRARY.pageIndex ||
+            selectedTab == BottomTab.ANATOMY.pageIndex)
     LaunchedEffect(isThumbTabIdle) {
         ExerciseThumbnailRenderer.setPaused(!isThumbTabIdle)
     }
@@ -688,18 +592,17 @@ private fun FloatingDockOverlay(
     AnimatedVisibility(
         visible = isMainPagerActive,
         enter = slideInVertically(
-            animationSpec = tween(240, easing = SmoothEaseOut),
-            initialOffsetY = { it },
-        ) + fadeIn(animationSpec = tween(200)),
+            animationSpec = tween(220, easing = FastOutSlowInEasing),
+            initialOffsetY = { it / 2 },
+        ) + fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)),
         exit = slideOutVertically(
-            animationSpec = tween(180, easing = FastOutSlowInEasing),
-            targetOffsetY = { it },
-        ) + fadeOut(animationSpec = tween(150)),
+            animationSpec = tween(150, easing = FastOutSlowInEasing),
+            targetOffsetY = { it / 2 },
+        ) + fadeOut(animationSpec = tween(150, easing = FastOutSlowInEasing)),
         modifier = modifier,
     ) {
         FloatingPillBottomBar(
-            currentPage = pagerState.currentPage,
-            pageOffsetFraction = pagerState.currentPageOffsetFraction,
+            currentPage = selectedTab,
             hasActiveWorkout = activeWorkout != null,
             onSelectTab = onSelectTab,
             onOpenAiCoach = { navController.navigate("ai_coach") },
@@ -749,7 +652,6 @@ private fun GlobalAppOverlays(viewModel: FitnessViewModel) {
 @Composable
 private fun FloatingPillBottomBar(
     currentPage: Int,
-    pageOffsetFraction: Float,
     hasActiveWorkout: Boolean,
     onSelectTab: (BottomTab) -> Unit,
     onOpenAiCoach: () -> Unit,
@@ -763,54 +665,41 @@ private fun FloatingPillBottomBar(
     val glassBorder = if (isDark) DarkGlassBorder else LightGlassBorder
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
 
-    // Live finger-tracked pill position across ALL 6 tabs (pages 0..5)!
     val stepPx = with(density) { (TabWidthDp + TabGapDp).toPx() }
-    val continuousPage = (currentPage.toFloat() + pageOffsetFraction)
-        .coerceIn(0f, (allTabs.size - 1).toFloat())
 
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.Bottom,
     ) {
-        // Unified Flat-Glass Stadium Pill (all 6 tabs including Calories AI & Me!) — swipe + hold-and-drag
+        // Unified Flat-Glass Stadium Pill (all 6 tabs including Calories AI & Me!) — tap + hold-and-drag
         var isDraggingPill by remember { mutableStateOf(false) }
-        var dragTrackPos by remember { mutableFloatStateOf(continuousPage) }
-        var settledDragTargetIdx by remember { mutableStateOf<Int?>(null) }
+        val indicatorPos = remember { Animatable(currentPage.toFloat()) }
         var lastHapticIdx by remember { mutableIntStateOf(-1) }
         val innerPadPx = with(density) { CapsuleInnerPaddingDp.toPx() }
         val tabWidthPx = with(density) { TabWidthDp.toPx() }
         val maxIdx = (allTabs.size - 1).toFloat()
 
-        // Release the drag lock once HorizontalPager reaches the dropped tab (or after a short safety timeout)
-        LaunchedEffect(settledDragTargetIdx, currentPage, pageOffsetFraction) {
-            val target = settledDragTargetIdx ?: return@LaunchedEffect
-            if (currentPage == target && kotlin.math.abs(pageOffsetFraction) < 0.02f) {
-                settledDragTargetIdx = null
-            }
-        }
-        LaunchedEffect(settledDragTargetIdx) {
-            if (settledDragTargetIdx != null) {
-                delay(450L)
-                settledDragTargetIdx = null
+        // Smoothly glide pill indicator to selected tab (same non-bouncy spring as LyangSavings)
+        LaunchedEffect(currentPage, isDraggingPill) {
+            if (!isDraggingPill) {
+                indicatorPos.animateTo(
+                    targetValue = currentPage.toFloat(),
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                )
             }
         }
 
-        val targetDropPos by animateFloatAsState(
-            targetValue = settledDragTargetIdx?.toFloat() ?: dragTrackPos,
-            animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
-            label = "pillDropSettle",
-        )
-        val displayTrackPos = when {
-            isDraggingPill -> dragTrackPos
-            settledDragTargetIdx != null -> targetDropPos
-            else -> continuousPage
-        }
-        val activeHoveredIdx = when {
-            isDraggingPill -> dragTrackPos.roundToInt().coerceIn(0, allTabs.lastIndex)
-            settledDragTargetIdx != null -> settledDragTargetIdx!!
-            else -> currentPage.coerceIn(0, allTabs.lastIndex)
+        val displayTrackPos = indicatorPos.value
+        val activeHoveredIdx = if (isDraggingPill) {
+            displayTrackPos.roundToInt().coerceIn(0, allTabs.lastIndex)
+        } else {
+            currentPage.coerceIn(0, allTabs.lastIndex)
         }
         val pillScaleX by animateFloatAsState(
             targetValue = if (isDraggingPill) 1.14f else 1f,
@@ -877,24 +766,30 @@ private fun FloatingPillBottomBar(
                     .pointerInput(allTabs.size) {
                         detectHorizontalDragGestures(
                             onDragStart = { startOffset ->
-                                settledDragTargetIdx = null
                                 isDraggingPill = true
                                 val pos = ((startOffset.x - innerPadPx - tabWidthPx / 2f) / stepPx)
                                     .coerceIn(-0.08f, maxIdx + 0.08f)
-                                dragTrackPos = pos
+                                scope.launch { indicatorPos.snapTo(pos) }
                                 val idx = pos.roundToInt().coerceIn(0, allTabs.lastIndex)
                                 lastHapticIdx = idx
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             },
                             onDragEnd = {
-                                val targetIdx = dragTrackPos.roundToInt().coerceIn(0, allTabs.lastIndex)
-                                settledDragTargetIdx = targetIdx
+                                val targetIdx = indicatorPos.value.roundToInt().coerceIn(0, allTabs.lastIndex)
                                 isDraggingPill = false
                                 lastHapticIdx = -1
+                                scope.launch {
+                                    indicatorPos.animateTo(
+                                        targetValue = targetIdx.toFloat(),
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMedium,
+                                        ),
+                                    )
+                                }
                                 onSelectTab(allTabs[targetIdx])
                             },
                             onDragCancel = {
-                                settledDragTargetIdx = null
                                 isDraggingPill = false
                                 lastHapticIdx = -1
                             },
@@ -902,7 +797,7 @@ private fun FloatingPillBottomBar(
                                 change.consume()
                                 val pos = ((change.position.x - innerPadPx - tabWidthPx / 2f) / stepPx)
                                     .coerceIn(-0.08f, maxIdx + 0.08f)
-                                dragTrackPos = pos
+                                scope.launch { indicatorPos.snapTo(pos) }
                                 val idx = pos.roundToInt().coerceIn(0, allTabs.lastIndex)
                                 if (idx != lastHapticIdx) {
                                     lastHapticIdx = idx
